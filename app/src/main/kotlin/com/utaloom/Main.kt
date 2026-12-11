@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import com.utaloom.data.PlaylistImports
+import com.utaloom.data.AccountSync
 import com.utaloom.data.Stores
 import com.utaloom.platform.Mpris
 import com.utaloom.platform.NativeLibs
@@ -35,7 +36,7 @@ internal fun runApp(exitProcessOnExit: Boolean) {
     Scrobbling.start()
     DiscordPresence.start()
     Runtime.getRuntime().addShutdownHook(Thread {
-        PlaylistImports.cancel(); GlobalHotkeys.stop(); Scrobbling.stop(); DiscordPresence.stop()
+        PlaylistImports.cancel(); AccountSync.stop(); GlobalHotkeys.stop(); Scrobbling.stop(); DiscordPresence.stop()
         Mpris.stop(); Player.release(); Stores.flushAll()
     })
     application(exitProcessOnExit = exitProcessOnExit) {
@@ -123,7 +124,7 @@ internal fun runApp(exitProcessOnExit: Boolean) {
             awtWindow?.requestFocus()
         }
         fun quit() {
-            PlaylistImports.cancel(); ListenTogether.leaveRoom(); GlobalHotkeys.stop(); Scrobbling.stop()
+            PlaylistImports.cancel(); AccountSync.stop(); ListenTogether.leaveRoom(); GlobalHotkeys.stop(); Scrobbling.stop()
             DiscordPresence.stop(); DesktopWindows.closeMini()
             DesktopWindows.closeIsland()
             Mpris.stop(); Player.release(); Stores.flushAll(); exitApplication()

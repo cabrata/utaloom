@@ -276,12 +276,12 @@ object Library {
 
     fun isLiked(id: String) = store.value.liked.any { it.id == id }
 
-    fun toggleLike(song: Song) {
-        store.update { s ->
-            if (s.liked.any { it.id == song.id }) s.copy(liked = s.liked.filterNot { it.id == song.id })
-            else s.copy(liked = listOf(song) + s.liked)
-        }
-        if (Stores.settings.value.autoDownloadOnLike && isLiked(song.id)) com.utaloom.playback.Downloads.download(listOf(song))
+    @Synchronized fun toggleLike(song: Song) {
+        val account = Stores.settings.value
+        val desired = !isLiked(song.id)
+        store.update { s -> s.copy(liked = if (desired) listOf(song) + s.liked.filterNot { it.id == song.id } else s.liked.filterNot { it.id == song.id }) }
+        if (account.autoDownloadOnLike && desired) com.utaloom.playback.Downloads.download(listOf(song))
+        if (account.syncAccountLikes) AccountSync.enqueueLike(song, desired, account)
     }
 
     fun addHistory(song: Song) {
@@ -289,7 +289,7 @@ object Library {
         store.update { s ->
             s.copy(
                 history = (listOf(song) + s.history.filterNot { it.id == song.id }).take(1000),
-                playCounts = s.playCounts + (song.id to (s.playCounts[song.id] ?: 0) + 1),
+                playCounts = s.playCounts + (song.id to ((s.playCounts[song.id] ?: 0).coerceIn(0, Int.MAX_VALUE - 1) + 1)),
                 songCatalog = s.songCatalog + (song.id to song),
             )
         }
@@ -324,7 +324,7 @@ object Library {
     fun removeSearch(q: String) = store.update { s -> s.copy(searchHistory = s.searchHistory - q) }
 
     fun createPlaylist(name: String, songs: List<Song> = emptyList()): String {
-        val id = "LP" + System.currentTimeMillis().toString(36)
+        val id = "LP" + java.util.UUID.randomUUID().toString()
         store.update { it.copy(playlists = it.playlists + LocalPlaylist(id, name, songs)) }
         return id
     }
