@@ -63,12 +63,19 @@ data class LocalPlaylist(val id: String, val name: String, val songs: List<Song>
 
 @Serializable
 data class Settings(
-    val darkMode: String = "system", // system | dark | light
+    val darkMode: String = "system", // system | dark | light | black
+    val appStyle: String = "material", // material | glass
     val dynamicColor: Boolean = true,
-    val audioQuality: String = "AUTO", // AUTO | HIGH | LOW
+    val audioQuality: String = "AUTO", // AUTO | LOSSLESS (add-ons, with fallback) | HIGH | LOW
+    val downloadQuality: String = "HIGH",
+    val offlineMode: Boolean = false,
+    val autoDownloadOnLike: Boolean = false,
     val volume: Int = 80,
     val normalizeVolume: Boolean = true,
     val smartShuffle: Boolean = false,
+    val autoRadio: Boolean = true,
+    val autoSkipOnError: Boolean = true,
+    val persistentQueue: Boolean = true,
     val cookie: String? = null,
     val visitorData: String? = null,
     val dataSyncId: String? = null,
@@ -76,6 +83,7 @@ data class Settings(
     val accountEmail: String? = null,
     val accountAvatar: String? = null,
     val useLoginForBrowse: Boolean = true,
+    val syncAccountLikes: Boolean = false,
     val spotifySpDc: String? = null,
     val spotifyCanvasEnabled: Boolean = true,
     val contentLanguage: String = "en",
@@ -188,7 +196,9 @@ data class LibraryState(
     val downloadedSongs: Map<String, Song> = emptyMap(),
     val listenedMsBySong: Map<String, Long> = emptyMap(),
     val listeningByDay: Map<String, Long> = emptyMap(), // ISO local date -> actual listening milliseconds
+    val listeningDays: Map<String, Map<String, Long>> = emptyMap(), // ISO local date -> song ID -> actual listening milliseconds
     val songCatalog: Map<String, Song> = emptyMap(),
+    val lyricsOffsets: Map<String, Long> = emptyMap(), // song ID -> lyric clock offset in milliseconds
 )
 
 @Serializable
@@ -266,9 +276,12 @@ object Library {
 
     fun isLiked(id: String) = store.value.liked.any { it.id == id }
 
-    fun toggleLike(song: Song) = store.update { s ->
-        if (s.liked.any { it.id == song.id }) s.copy(liked = s.liked.filterNot { it.id == song.id })
-        else s.copy(liked = listOf(song) + s.liked)
+    fun toggleLike(song: Song) {
+        store.update { s ->
+            if (s.liked.any { it.id == song.id }) s.copy(liked = s.liked.filterNot { it.id == song.id })
+            else s.copy(liked = listOf(song) + s.liked)
+        }
+        if (Stores.settings.value.autoDownloadOnLike && isLiked(song.id)) com.utaloom.playback.Downloads.download(listOf(song))
     }
 
     fun addHistory(song: Song) {
@@ -293,13 +306,14 @@ object Library {
             if (Stores.settings.value.pauseHistory) s else s.copy(
                 listenedMsBySong = s.listenedMsBySong + (song.id to add(s.listenedMsBySong[song.id] ?: 0)),
                 listeningByDay = s.listeningByDay + (day to add(s.listeningByDay[day] ?: 0)),
+                listeningDays = s.listeningDays + (day to (s.listeningDays[day].orEmpty() + (song.id to add(s.listeningDays[day]?.get(song.id) ?: 0)))),
                 songCatalog = s.songCatalog + (song.id to song),
             )
         }
     }
 
     fun clearListeningHistory() = store.update {
-        it.copy(history = emptyList(), playCounts = emptyMap(), listenedMsBySong = emptyMap(), listeningByDay = emptyMap(), songCatalog = emptyMap())
+        it.copy(history = emptyList(), playCounts = emptyMap(), listenedMsBySong = emptyMap(), listeningByDay = emptyMap(), listeningDays = emptyMap(), songCatalog = emptyMap())
     }
 
     fun addSearch(q: String) {

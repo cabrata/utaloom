@@ -62,10 +62,10 @@ class ListeningStatsTest {
     }
 
     @Test
-    fun listeningStatsLifecycleStartStopIsSafe() {
-        ListeningStats.start()
-        ListeningStats.start() // idempotent
-        ListeningStats.stop()
-        ListeningStats.stop() // idempotent
+    fun invalidOrOverflowingMeasurementsCannotWrapStatistics() {
+        val stats = listeningStats(LibraryState(listenedMsBySong = mapOf("a" to Long.MAX_VALUE, "b" to 1, "c" to -20)))
+        assertEquals(Long.MAX_VALUE, stats.totalMs)
+        assertEquals(0L, stats.plays)
+        assertTrue(stats.songs.none { it.listenedMs < 0 })
     }
 }

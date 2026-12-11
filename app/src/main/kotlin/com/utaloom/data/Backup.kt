@@ -27,13 +27,13 @@ object Backup {
     // Cookie/account/visitorData/dataSyncId, all API keys/secrets/tokens/sessions/usernames,
     // proxy and custom endpoints are intentionally never copied, even on restore.
     private val safePreferences = setOf(
-        "darkMode", "dynamicColor", "audioQuality", "volume", "normalizeVolume", "smartShuffle", "spotifyCanvasEnabled",
+        "darkMode", "appStyle", "dynamicColor", "audioQuality", "downloadQuality", "offlineMode", "autoDownloadOnLike", "volume", "normalizeVolume", "smartShuffle", "autoRadio", "autoSkipOnError", "persistentQueue", "spotifyCanvasEnabled",
         "useLoginForBrowse", "contentLanguage", "contentCountry", "hideExplicit", "pauseHistory", "pauseSearchHistory",
         "ltAutoApproveJoins", "ltAutoApproveSuggestions", "ltSyncVolume", "lyricsOrder", "lyricsDisabled", "lyricsTextSize", "minimizeToTray",
         "equalizerEnabled", "equalizerPreset", "equalizerPreamp", "equalizerBands", "crossfadeSeconds", "gaplessPlayback", "skipSilence",
         "playbackSpeed", "playbackPitch", "lastFmEnabled", "listenBrainzEnabled", "discordEnabled",
         "lyricsRomanize", "lyricsRomanizationLanguage", "lyricsRomanizeList", "lyricsRomanizeAsMain", "lyricsRomanizeCyrillicByLine",
-        "lyricsTranslateLanguage", "lyricsTranslationProvider",
+        "lyricsTranslate", "lyricsTargetLanguage", "lyricsTranslationProvider",
         "miniPlayerAlwaysOnTop", "globalHotkeysEnabled", "globalHotkeys",
     )
 
@@ -91,7 +91,9 @@ object Backup {
             playCounts = counters(current.playCounts, incoming.playCounts),
             listenedMsBySong = counters(current.listenedMsBySong, incoming.listenedMsBySong),
             listeningByDay = counters(current.listeningByDay, incoming.listeningByDay),
+            listeningDays = current.listeningDays + incoming.listeningDays.mapValues { (day, songs) -> counters(current.listeningDays[day].orEmpty(), songs) },
             songCatalog = incoming.songCatalog + current.songCatalog,
+            lyricsOffsets = incoming.lyricsOffsets + current.lyricsOffsets,
         )
     }
 
@@ -112,7 +114,6 @@ object Backup {
         // Automatic rollback snapshot on disk before replacing existing state.
         val rollbackFile = File(Paths.dir, "backup-rollback.json")
         com.utaloom.platform.writeTextAtomically(rollbackFile, encode(oldLibrary, oldSettings, oldQueue), MAX_BYTES)
-        ListeningStats.stop()
         try {
             Stores.library.update { merge(it, portable(document.library)) }
             if (restorePreferences) Stores.settings.update { applySafeSettings(it, document.settings) }
@@ -129,8 +130,6 @@ object Backup {
             if (restorePreferences) runCatching { Stores.settings.flush() }.exceptionOrNull()?.let(failure::addSuppressed)
             if (restoreQueue) runCatching { Stores.queue.flush() }.exceptionOrNull()?.let(failure::addSuppressed)
             throw failure
-        } finally {
-            ListeningStats.start()
         }
     }
 
@@ -199,12 +198,20 @@ object Backup {
         lib.listeningByDay.forEach { (day, ms) ->
             require(runCatching { LocalDate.parse(day).toString() == day }.getOrDefault(false) && ms >= 0) { "Invalid daily listening time" }
         }
+        require(lib.listeningDays.size <= MAX_ITEMS && lib.listeningDays.values.sumOf { it.size.toLong() } <= MAX_ITEMS) { "Backup contains too many daily song statistics" }
+        lib.listeningDays.forEach { (day, songs) ->
+            require(runCatching { LocalDate.parse(day).toString() == day }.getOrDefault(false)) { "Invalid listening date" }
+            songs.forEach { (key, ms) -> id(key); require(ms >= 0) { "Negative daily song listening time" } }
+        }
         lib.songCatalog.forEach { (key, value) -> require(key == value.id) { "Mismatched catalog ID" } }
         lib.downloadedSongs.forEach { (key, value) -> require(key == value.id) { "Mismatched download ID" } }
+        require(lib.lyricsOffsets.size <= MAX_ITEMS) { "Too many lyrics offsets" }
+        lib.lyricsOffsets.forEach { (key, offset) -> id(key); require(offset in -9999L..9999L) { "Invalid lyrics offset" } }
         require(document.queue.positionMs >= 0 && (if (document.queue.songs.isEmpty()) document.queue.index == 0 else document.queue.index in document.queue.songs.indices)) { "Invalid saved queue position" }
         document.queue.title?.let { text(it, 2000, "queue title") }
         val settings = applySafeSettings(Settings(), document.settings)
-        require(settings.darkMode in listOf("system", "dark", "light") && settings.audioQuality in listOf("AUTO", "HIGH", "LOW") && settings.volume in 0..100) { "Invalid backup preferences" }
+        require(settings.darkMode in listOf("system", "dark", "light", "black") && settings.appStyle in listOf("material", "glass") &&
+            settings.audioQuality in listOf("AUTO", "LOSSLESS", "HIGH", "LOW") && settings.downloadQuality in listOf("AUTO", "HIGH", "LOW") && settings.volume in 0..100) { "Invalid backup preferences" }
         require(settings.lyricsTextSize in 8..100 && settings.lyricsOrder.size <= 100 && settings.lyricsDisabled.size <= 100) { "Invalid lyrics preferences" }
         (settings.lyricsOrder + settings.lyricsDisabled).forEach { text(it, 100, "lyrics provider") }
         text(settings.contentLanguage, 32, "content language", blank = false)
@@ -223,7 +230,7 @@ object Backup {
             val id = value.jsonPrimitive.content
             require(TranslationProvider.entries.any { it.id == id }) { "Invalid lyrics translation provider" }
         }
-        listOf("equalizerPreset", "lyricsRomanizationLanguage", "lyricsTranslateLanguage").forEach { key -> prefs[key]?.let { text(it.jsonPrimitive.content, 100, key) } }
+        listOf("equalizerPreset", "lyricsRomanizationLanguage", "lyricsTargetLanguage").forEach { key -> prefs[key]?.let { text(it.jsonPrimitive.content, 100, key) } }
         prefs["lyricsRomanizeList"]?.let { value ->
             val raw = value.jsonPrimitive.content
             require(raw.length <= 1000 && (raw.isBlank() || raw.split(",").all { entry ->

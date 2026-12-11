@@ -14,7 +14,6 @@ import com.utaloom.platform.DesktopWindows
 import com.utaloom.platform.DiscordPresence
 import com.utaloom.platform.GlobalHotkeys
 import com.utaloom.platform.Scrobbling
-import com.utaloom.data.ListeningStats
 import com.utaloom.playback.Player
 import com.utaloom.together.ListenTogether
 import com.utaloom.ui.Nav
@@ -35,9 +34,8 @@ internal fun runApp(exitProcessOnExit: Boolean) {
     if (vlcError == null) Player.init() else System.err.println(vlcError)
     Scrobbling.start()
     DiscordPresence.start()
-    ListeningStats.start()
     Runtime.getRuntime().addShutdownHook(Thread {
-        PlaylistImports.cancel(); GlobalHotkeys.stop(); Scrobbling.stop(); DiscordPresence.stop(); ListeningStats.stop()
+        PlaylistImports.cancel(); GlobalHotkeys.stop(); Scrobbling.stop(); DiscordPresence.stop()
         Mpris.stop(); Player.release(); Stores.flushAll()
     })
     application(exitProcessOnExit = exitProcessOnExit) {
@@ -126,7 +124,7 @@ internal fun runApp(exitProcessOnExit: Boolean) {
         }
         fun quit() {
             PlaylistImports.cancel(); ListenTogether.leaveRoom(); GlobalHotkeys.stop(); Scrobbling.stop()
-            DiscordPresence.stop(); ListeningStats.stop(); DesktopWindows.closeMini()
+            DiscordPresence.stop(); DesktopWindows.closeMini()
             DesktopWindows.closeIsland()
             Mpris.stop(); Player.release(); Stores.flushAll(); exitApplication()
         }

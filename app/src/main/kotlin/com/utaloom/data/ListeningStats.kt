@@ -1,9 +1,5 @@
 package com.utaloom.data
 
-import com.utaloom.playback.Player
-import com.utaloom.playback.PlayerState
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.collectLatest
 import java.util.Locale
 
 data class SongListeningStat(val song: Song, val plays: Long, val listenedMs: Long)
@@ -32,74 +28,4 @@ fun listeningStats(library: LibraryState, byTime: Boolean = true): AggregatedLis
     return AggregatedListeningStats(sumTimes(library.listenedMsBySong.values), sumTimes(library.playCounts.values.map { it.toLong() }), songs, artists)
 }
 
-/**
- * Independent listener that credits measured wall-clock playback to Library.recordListening.
- * Polls Player.state every second while isPlaying and not isBuffering.
- * Does NOT use Player.hooks (reserved for Listen Together).
- * Obeys pauseHistory through Library.recordListening.
- * Periodic flush every 15 seconds so a crash loses at most 15 seconds.
- */
-object ListeningStats {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var job: Job? = null
-
-    @Synchronized
-    fun start() {
-        if (job != null) return
-        job = scope.launch { collect() }
-    }
-
-    @Synchronized
-    fun stop() {
-        job?.cancel()
-        job = null
-    }
-
-    private suspend fun collect() {
-        var lastSong: Song? = null
-        var accumulatedMs = 0L
-        var lastTick = 0L
-
-        fun flush() {
-            val song = lastSong
-            if (song != null && accumulatedMs > 0) {
-                Library.recordListening(song, accumulatedMs)
-                accumulatedMs = 0
-            }
-        }
-
-        // Re-collect on every state change; poll inside isPlaying windows.
-        Player.state.collectLatest { state ->
-            val song = state.current
-            if (song == null || !state.isPlaying || state.isBuffering) {
-                flush()
-                lastSong = song
-                lastTick = 0
-                return@collectLatest // suspends until next state change
-            }
-            // Track changed while playing
-            if (song.id != lastSong?.id) {
-                flush()
-                lastSong = song
-                accumulatedMs = 0
-            }
-            lastTick = System.currentTimeMillis()
-            // Poll every second while playing
-            try {
-                while (currentCoroutineContext().isActive) {
-                    delay(1000)
-                    val now = System.currentTimeMillis()
-                    val elapsed = now - lastTick
-                    lastTick = now
-                    // Clamp to 2 seconds to avoid crediting sleep/suspend
-                    val credited = elapsed.coerceIn(0, 2000)
-                    accumulatedMs += credited
-                    // Periodic persist every 15 seconds
-                    if (accumulatedMs >= 15_000) flush()
-                }
-            } finally {
-                flush()
-            }
-        }
-    }
-}
+// Player owns the sole monotonic listening clock; this file only aggregates saved measurements.
