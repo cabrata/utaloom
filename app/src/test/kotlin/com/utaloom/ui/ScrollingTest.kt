@@ -34,11 +34,11 @@ import org.junit.Test
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class ScrollingTest {
     @Test
-    fun settingsAndLibraryScreensScrollWithRightSideNavigation() {
+    fun libraryAndTogetherScreensScrollWithRightSideNavigation() {
         val library = Stores.library.value
         Stores.library.update { it.copy(liked = List(60) { i -> Song("scroll$i", "Scrolling song $i", listOf("Utaloom")) }) }
         try {
-            for (screen in listOf<@Composable () -> Unit>({ SettingsScreen() }, { SongListScreen("Liked songs", "liked") }, { TogetherScreen() })) {
+            for (screen in listOf<@Composable () -> Unit>({ SongListScreen("Liked songs", "liked") }, { TogetherScreen() })) {
                 Scene(screen).use { ui ->
                     check(ui.verticalOffset() == 0f)
                     ui.drag(Offset(50f, 270f), Offset(50f, 90f))
