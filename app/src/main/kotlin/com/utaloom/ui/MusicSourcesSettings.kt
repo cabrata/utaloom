@@ -10,16 +10,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.utaloom.data.Stores
 import com.utaloom.playback.AddonAuthRequiredException
 import com.utaloom.playback.MusicAddon
 import com.utaloom.playback.MusicAddons
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-
-private val WorkingGreen = Color(0xFF2E9E5B)
 
 /** BitChord-compatible add-ons, tried top to bottom before YouTube Music. */
 @Composable
@@ -31,17 +33,33 @@ fun MusicSourcesSettings() {
     var link by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     var addError by remember { mutableStateOf<String?>(null) }
+    var editingUrl by remember { mutableStateOf<String?>(null) }
+    var addJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(s.offlineMode) { if (s.offlineMode) addJob?.cancel() }
+
+    addons.firstOrNull { it.url == editingUrl }?.let { addon ->
+        AddonEditorDialog(addon, offline = s.offlineMode, onSave = { fresh ->
+            save { current -> current.map { if (it.url == addon.url) fresh.copy(enabled = it.enabled) else it }.distinctBy { it.url } }
+            editingUrl = null
+        }, onDismiss = { editingUrl = null })
+    }
 
     // Per add-on URL: absent while checking, "" when working, otherwise what failed.
     val statuses = remember { mutableStateMapOf<String, String>() }
-    LaunchedEffect(addons.map { it.url }) {
+    LaunchedEffect(addons.map { it.url }, s.offlineMode) {
+        if (s.offlineMode) {
+            statuses.clear()
+            return@LaunchedEffect
+        }
+        statuses.keys.retainAll(addons.map { it.url }.toSet())
+        addons.forEach { statuses.remove(it.url) }
         val refreshed = addons.mapNotNull { addon ->
             try {
                 MusicAddons.check(addon).also { statuses[addon.url] = "" }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                statuses[addon.url] = e.message ?: e.javaClass.simpleName
+                statuses[addon.url] = if (e is AddonAuthRequiredException) e.message.orEmpty() else "Couldn't reach this add-on. Check its link."
                 null
             }
         }.associateBy { it.url }
@@ -49,7 +67,9 @@ fun MusicSourcesSettings() {
         save { current ->
             current.map { c ->
                 refreshed[c.url]?.let { fresh ->
-                    fresh.copy(enabled = c.enabled, params = fresh.params + c.params.filterKeys { it == MusicAddons.QUALITY })
+                    fresh.copy(enabled = c.enabled, params = fresh.params + c.params.filterKeys { key ->
+                        key == MusicAddons.QUALITY && (fresh.qualities.isEmpty() || fresh.qualities.any { it.value == c.quality })
+                    })
                 } ?: c
             }
         }
@@ -58,35 +78,60 @@ fun MusicSourcesSettings() {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Add-ons are tried from top to bottom. A song is matched by title, artist and length; when no add-on has it, YouTube Music plays it.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Auto and Lossless streaming try add-ons before YouTube Music. High and Low streaming use YouTube Music only. Add-on quality choices are requests, not measured output quality.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (s.offlineMode) Text("Offline mode: add-on checks, tests and adding links are paused. Only downloaded audio plays.", style = MaterialTheme.typography.bodyMedium)
+        if (addons.isEmpty()) Text("No add-ons configured. Add a server when online to request alternate formats.", style = MaterialTheme.typography.bodyMedium)
         addons.forEachIndexed { i, addon ->
-            fun move(to: Int) = save { it.toMutableList().apply { add(to, removeAt(i)) } }
-            val status = statuses[addon.url]
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(addon.name, style = MaterialTheme.typography.titleMedium)
-                    Text(listOfNotNull(addon.version.takeIf { it.isNotBlank() }?.let { "v$it" }, if (addon.downloadsAllowed) "Downloads allowed" else "Streaming only").joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(when { status == null -> "Checking…"; status.isEmpty() -> "Working"; else -> "Error: $status" }, style = MaterialTheme.typography.bodySmall,
-                        color = when { status == null -> MaterialTheme.colorScheme.onSurfaceVariant; status.isEmpty() -> WorkingGreen; else -> MaterialTheme.colorScheme.error })
+            key(addon.url) {
+                fun move(offset: Int) = save { list ->
+                    val from = list.indexOfFirst { it.url == addon.url }
+                    val to = from + offset
+                    if (from < 0 || to !in list.indices) list else list.toMutableList().apply { add(to, removeAt(from)) }
                 }
-                if (addon.qualities.isNotEmpty()) {
-                    var open by remember { mutableStateOf(false) }
-                    Box {
-                        OutlinedButton({ open = true }) { Text(addon.qualities.firstOrNull { it.value == addon.quality }?.label ?: addon.quality.orEmpty()); Icon(Icons.Default.ArrowDropDown, null) }
-                        DropdownMenu(open, { open = false }) {
-                            addon.qualities.forEach { q ->
-                                DropdownMenuItem({ Text(q.label) }, {
-                                    save { list -> list.map { if (it.url == addon.url) it.copy(params = it.params + (MusicAddons.QUALITY to q.value)) else it } }
-                                    open = false
-                                })
+                val status = statuses[addon.url]
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(addon.name, style = MaterialTheme.typography.titleMedium)
+                            Text(listOfNotNull(addon.version.takeIf { it.isNotBlank() }?.let { "v$it" }, if (addon.downloadsAllowed) "Downloads allowed" else "Streaming only").joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(when { s.offlineMode -> "Checks paused offline"; status == null -> "Checking…"; status.isEmpty() -> "Working"; else -> "Error: $status" }, style = MaterialTheme.typography.bodySmall,
+                                color = if (!status.isNullOrEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(addon.enabled, { on -> save { list -> list.map { if (it.url == addon.url) it.copy(enabled = on) else it } } },
+                            modifier = Modifier.semantics { contentDescription = "Enable ${addon.name}" })
+                    }
+                    Column {
+                        if (addon.qualities.isNotEmpty()) {
+                            var open by remember { mutableStateOf(false) }
+                            Box {
+                                OutlinedButton({ open = true }) {
+                                    Text("Requested: ${addon.qualities.firstOrNull { it.value == addon.quality }?.label ?: addon.quality.orEmpty()}")
+                                    Icon(Icons.Default.ArrowDropDown, null)
+                                }
+                                DropdownMenu(open, { open = false }) {
+                                    addon.qualities.forEach { q ->
+                                        DropdownMenuItem({ Text(if (q.value == addon.quality) "${q.label} (selected)" else q.label) }, {
+                                            save { list -> list.map { if (it.url == addon.url) it.copy(params = it.params + (MusicAddons.QUALITY to q.value)) else it } }
+                                            open = false
+                                        })
+                                    }
+                                }
                             }
+                        } else {
+                            addon.quality?.let { Text("Requested: $it", style = MaterialTheme.typography.bodySmall) }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton({ editingUrl = addon.url }) { Text("Edit / test") }
+                            Spacer(Modifier.weight(1f))
+                            IconButton({ move(-1) }, enabled = i > 0) { Icon(Icons.Default.ArrowUpward, "Move ${addon.name} up") }
+                            IconButton({ move(1) }, enabled = i < addons.lastIndex) { Icon(Icons.Default.ArrowDownward, "Move ${addon.name} down") }
+                            IconButton({ save { list -> list.filter { it.url != addon.url } } }) { Icon(Icons.Default.Delete, "Remove ${addon.name}") }
                         }
                     }
                 }
-                IconButton({ move(i - 1) }, enabled = i > 0) { Icon(Icons.Default.ArrowUpward, "Move ${addon.name} up") }
-                IconButton({ move(i + 1) }, enabled = i < addons.lastIndex) { Icon(Icons.Default.ArrowDownward, "Move ${addon.name} down") }
-                IconButton({ save { list -> list.filter { it.url != addon.url } } }) { Icon(Icons.Default.Delete, "Remove ${addon.name}") }
-                Switch(addon.enabled, { on -> save { list -> list.map { if (it.url == addon.url) it.copy(enabled = on) else it } } })
+                HorizontalDivider()
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -101,7 +146,7 @@ fun MusicSourcesSettings() {
                 placeholder = { Text("https://…/manifest.json") }, singleLine = true, isError = addError != null)
             OutlinedButton({
                 adding = true
-                scope.launch {
+                addJob = scope.launch {
                     try {
                         val addon = MusicAddons.add(link)
                         save { list -> list.filter { it.url != addon.url } + addon }
@@ -114,9 +159,71 @@ fun MusicSourcesSettings() {
                         adding = false
                     }
                 }
-            }, enabled = !adding && MusicAddons.normalizeUrl(link) != null) { Text(if (adding) "Adding…" else "Add") }
+            }, enabled = !s.offlineMode && !adding && MusicAddons.normalizeUrl(link) != null) { Text(if (adding) "Adding…" else "Add") }
         }
         Text(addError ?: "Paste the HTTPS link of a BitChord-compatible add-on server. Links often contain an access token; keep them private.",
             style = MaterialTheme.typography.bodySmall, color = if (addError == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
     }
+}
+
+@Composable
+private fun AddonEditorDialog(addon: MusicAddon, offline: Boolean, onSave: (MusicAddon) -> Unit, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    var link by remember(addon.url) { mutableStateOf(addon.url) }
+    var testing by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var probeJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(offline) { if (offline) probeJob?.cancel() }
+
+    fun probe(save: Boolean) {
+        if (offline) return
+        testing = true
+        feedback = null
+        val requested = link
+        probeJob = scope.launch {
+            try {
+                val fresh = MusicAddons.check(addon.copy(url = MusicAddons.normalizeUrl(requested) ?: return@launch))
+                failed = false
+                feedback = listOf(fresh.name, fresh.version.takeIf { it.isNotBlank() }?.let { "v$it" }, "Working").filterNotNull().joinToString(" · ")
+                if (save) onSave(fresh)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed = true
+                feedback = if (e is AddonAuthRequiredException) e.message else "Couldn't reach this add-on. Check its link and try again."
+            } finally {
+                testing = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit ${addon.name}") },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(link, { link = it; feedback = null }, Modifier.fillMaxWidth(),
+                    label = { Text("Add-on link") }, singleLine = true, enabled = !testing, isError = failed && feedback != null)
+                Text("Links can contain access tokens. Copy only when you intend to share access.", style = MaterialTheme.typography.bodySmall)
+                if (offline) Text("Offline mode: testing and saving a changed link require a connection.")
+                if (testing) Text("Checking manifest and search…")
+                feedback?.let { Text(it, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ probe(save = false) }, enabled = !offline && !testing && MusicAddons.normalizeUrl(link) != null) { Text("Test") }
+                    TextButton({
+                        val base = MusicAddons.normalizeUrl(link) ?: return@TextButton
+                        clipboard.setText(AnnotatedString("$base/manifest.json"))
+                        failed = false
+                        feedback = "Link copied"
+                    }, enabled = !testing && MusicAddons.normalizeUrl(link) != null) { Text("Copy link") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ probe(save = true) }, enabled = !offline && !testing && MusicAddons.normalizeUrl(link) != null) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

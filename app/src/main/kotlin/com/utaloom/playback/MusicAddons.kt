@@ -1,17 +1,25 @@
 package com.utaloom.playback
 
+import com.utaloom.data.Stores
 import com.utaloom.innertube.YouTube
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
 import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
@@ -50,6 +58,9 @@ object MusicAddons {
         val sampleRateHz: Int? = null,
         val bitrateKbps: Int? = null,
         val quality: String? = null,
+        /** Provider metadata, not proof of spatial playback on the selected output. */
+        val isDolbyAtmos: Boolean = false,
+        val manifestMimeType: String? = null,
     )
 
     @Serializable
@@ -59,22 +70,41 @@ object MusicAddons {
         val artist: String = "",
         val duration: Double? = null,
         val streamURL: String? = null,
-    )
+        val audioQuality: String? = null,
+        val audioMode: String? = null,
+        val audioModes: List<String> = emptyList(),
+        val format: String? = null,
+        val atmos: Boolean? = null,
+    ) {
+        val isDolbyAtmos: Boolean
+            get() = atmos == true || ATMOS_HINT.containsMatchIn("$audioQuality $audioMode ${audioModes.joinToString(" ")} $format")
+    }
 
     @Serializable
     private data class SearchResponse(val tracks: List<Track> = emptyList())
 
     @Serializable
-    private data class StreamResponse(
+    internal data class StreamResponse(
         val url: String? = null,
         val codec: String? = null,
+        val fileCodec: String? = null,
+        val container: String? = null,
+        val containerFormat: String? = null,
         val manifest: String? = null,
-        val encrypted: Boolean = false,
+        val mediaType: String? = null,
+        val mimeType: String? = null,
+        val encrypted: JsonElement? = null,
         val sampleRate: Double? = null,
         val bitrate: Double? = null,
         val format: String? = null,
         val quality: String? = null,
+        val streamQuality: String? = null,
+        val audioQuality: String? = null,
         val bitDepth: Double? = null,
+        val audioMode: String? = null,
+        val audioModes: List<String> = emptyList(),
+        val atmos: Boolean? = null,
+        val error: String? = null,
     )
 
     @Serializable
@@ -98,6 +128,20 @@ object MusicAddons {
     private data class Option(val value: JsonPrimitive? = null, val label: String = "")
 
     const val QUALITY = "quality"
+    private const val ATMOS = "atmos"
+    private const val MAX_STREAM_ATTEMPTS = 3
+    private val ATMOS_HINT = Regex("atmos|eac3[_-]?joc|ec3[_-]?joc|ec\\+3", RegexOption.IGNORE_CASE)
+    private val HI_RES_HINT = Regex("hi[-_ ]?res|24[-_ ]?bit", RegexOption.IGNORE_CASE)
+    private val LOSSLESS_HINT = Regex("lossless|hi[-_ ]?res", RegexOption.IGNORE_CASE)
+    private val KHZ_LABEL = Regex("([\\d.]+)\\s*kHz", RegexOption.IGNORE_CASE)
+    private val BIT_DEPTH_LABEL = Regex("(\\d{1,2})\\s*-?\\s*bit", RegexOption.IGNORE_CASE)
+    private val KBPS_LABEL = Regex("(\\d{2,5})\\s*kbps", RegexOption.IGNORE_CASE)
+    private val AUDIO_CODECS = setOf("flac", "alac", "wav", "pcm", "ape", "aiff", "mp3", "aac", "he-aac", "opus", "vorbis", "eac3", "eac3-joc", "ac3")
+    private val MANIFEST_TYPES = mapOf(
+        "dash" to "application/dash+xml", "mpd" to "application/dash+xml", "application/dash+xml" to "application/dash+xml",
+        "hls" to "application/x-mpegURL", "m3u8" to "application/x-mpegURL",
+        "application/x-mpegurl" to "application/x-mpegURL", "application/vnd.apple.mpegurl" to "application/x-mpegURL",
+    )
 
     private const val DURATION_TOLERANCE_SEC = 3.0
     private const val HIT_TTL_MS = 5 * 60_000L
@@ -122,8 +166,9 @@ object MusicAddons {
 
     private val baseClient = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
 
+    private data class RequestKey(val songId: String, val atmos: Boolean, val forDownload: Boolean)
     private class Result(val stream: Stream?, val expiresAt: Long, val key: List<MusicAddon>)
-    private val results = ConcurrentHashMap<String, Result>()
+    private val results = ConcurrentHashMap<RequestKey, Result>()
 
     /** The add-on root for whatever link the user pasted, or null when it is not an HTTPS address. */
     internal fun normalizeUrl(raw: String): String? {
@@ -144,23 +189,21 @@ object MusicAddons {
         refreshed
     }
 
-    private fun fromManifest(base: String, previous: MusicAddon?): MusicAddon {
+    private suspend fun fromManifest(base: String, previous: MusicAddon?): MusicAddon {
         val manifest = get<Manifest>(base, listOf("manifest.json"), emptyMap())
         if (manifest.id.isBlank()) throw IOException("Add-on manifest has no id")
         // BitChord-signed tokens cannot be produced outside the BitChord app.
         if (manifest.bitchordAuth?.content?.lowercase() in setOf("true", "1")) throw AddonAuthRequiredException()
 
         val params = manifest.settings
-            .filter { it.key.isNotBlank() && it.defaultValue != null }
+            .filter { it.key.isNotBlank() && it.defaultValue != null && it.defaultValue !is JsonNull }
             .associate { it.key to it.defaultValue!!.content }
             .toMutableMap()
         val qualities = manifest.settings.firstOrNull { it.key == QUALITY }?.options.orEmpty().mapNotNull { option ->
-            option.value?.content?.let { MusicAddon.Quality(it, option.label.ifBlank { it }) }
-        }
-        params[QUALITY] = previous?.quality?.takeIf { chosen -> qualities.isEmpty() || qualities.any { it.value == chosen } }
-            ?: qualities.firstOrNull { "lossless" in it.value.lowercase() }?.value
-            ?: params[QUALITY]
-            ?: "LOSSLESS"
+            option.value?.takeUnless { it is JsonNull }?.content?.takeIf { it.isNotBlank() }
+                ?.let { MusicAddon.Quality(it, option.label.ifBlank { it }) }
+        }.distinctBy { it.value }
+        params[QUALITY] = requestedQuality(qualities, previous?.quality, params[QUALITY])
 
         return MusicAddon(
             url = base,
@@ -173,50 +216,153 @@ object MusicAddons {
         )
     }
 
+    internal fun requestedQuality(qualities: List<MusicAddon.Quality>, previous: String?, default: String?): String {
+        fun supported(value: String?) = value?.takeIf { it.isNotBlank() && (qualities.isEmpty() || qualities.any { quality -> quality.value == it }) }
+        return supported(previous)
+            ?: qualities.firstOrNull { "lossless" in it.value.lowercase() }?.value
+            ?: supported(default)
+            ?: qualities.firstOrNull()?.value
+            ?: "LOSSLESS"
+    }
+
     /**
      * Stream for this song from the first enabled add-on that has it, in list order. Hits and misses
-     * are remembered per song; changing the add-on list forgets them.
+     * are remembered per song and request mode; changing add-ons or quality forgets them.
      */
-    suspend fun resolve(songId: String, addons: List<MusicAddon>, title: String, artists: List<String>, durationSec: Int?): Stream? {
-        val enabled = addons.filter { it.enabled }
+    suspend fun resolve(
+        songId: String,
+        addons: List<MusicAddon>,
+        title: String,
+        artists: List<String>,
+        durationSec: Int?,
+        atmos: Boolean = true,
+        forDownload: Boolean = false,
+    ): Stream? {
+        if (Stores.settings.value.offlineMode) return null
+        val enabled = addons.filter { it.enabled && (!forDownload || it.downloadsAllowed) }
         if (enabled.isEmpty()) return null
+        val key = RequestKey(songId, atmos, forDownload)
         val now = System.currentTimeMillis()
-        results[songId]?.takeIf { it.expiresAt > now && it.key == enabled }?.let { return it.stream }
+        results[key]?.takeIf { it.expiresAt > now && it.key == enabled }?.let { return it.stream }
         val stream = withContext(Dispatchers.IO) {
             enabled.firstNotNullOfOrNull { addon ->
                 try {
-                    resolveFrom(addon, title, artists, durationSec)
+                    resolveFrom(addon, title, artists, durationSec, atmos, forDownload)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Exception) {
-                    System.err.println("[W] Add-on ${addon.name} failed: ${e.message}")
+                } catch (_: Exception) {
+                    // URLs and upstream errors can contain the user's private access token.
+                    System.err.println("[W] Add-on ${addon.name} unavailable")
                     null
                 }
             }
         }
-        results[songId] = Result(stream, now + if (stream != null) HIT_TTL_MS else MISS_TTL_MS, enabled)
+        results[key] = Result(stream, System.currentTimeMillis() + if (stream != null) HIT_TTL_MS else MISS_TTL_MS, enabled)
         return stream
     }
 
     /** After a playback error on an add-on stream: remember a miss so the retry plays from YouTube. */
     fun markFailed(songId: String) {
-        results.computeIfPresent(songId) { _, r -> Result(null, System.currentTimeMillis() + MISS_TTL_MS, r.key) }
+        results.replaceAll { key, result ->
+            if (key.songId == songId && !key.forDownload) Result(null, System.currentTimeMillis() + MISS_TTL_MS, result.key) else result
+        }
     }
 
-    private fun resolveFrom(addon: MusicAddon, title: String, artists: List<String>, durationSec: Int?): Stream? {
-        val tracks = get<SearchResponse>(addon.url, listOf("search"), addon.params + ("q" to searchQuery(title, artists))).tracks
-        val match = pickMatch(tracks, title, artists, durationSec) ?: return null
-        val stream = runCatching { get<StreamResponse>(addon.url, listOf("stream", match.id), addon.params) }.getOrNull()
-        if (stream?.encrypted == true || stream?.manifest?.lowercase() !in setOf(null, "", "none")) return null
-        // HTTPS only: libVLC would also open file:// and other local schemes.
-        val url = (stream?.url ?: match.streamURL)?.takeIf { it.toHttpUrlOrNull()?.isHttps == true } ?: return null
+    private suspend fun resolveFrom(
+        addon: MusicAddon,
+        title: String,
+        artists: List<String>,
+        durationSec: Int?,
+        atmos: Boolean,
+        forDownload: Boolean,
+    ): Stream? {
+        val params = requestParams(addon, atmos)
+        val searchParams = params + buildMap {
+            put("q", searchQuery(title, artists))
+            title.trim().takeIf { it.isNotEmpty() }?.let { put("title", it) }
+            artists.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { put("artist", it) }
+        }
+        val tracks = get<SearchResponse>(addon.url, listOf("search"), searchParams).tracks
+        for (match in streamCandidates(tracks, title, artists, durationSec, atmos)) {
+            val stream = try {
+                get<StreamResponse>(addon.url, listOf("stream", match.id), params)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SerializationException) {
+                continue
+            } catch (_: Exception) {
+                null
+            }
+            buildStream(addon, match, stream, atmos, forDownload)?.let { return it }
+        }
+        return null
+    }
 
-        // Add-ons report sample rate in Hz or kHz and bitrate in bps or kbps.
-        val sampleRateHz = stream?.sampleRate?.let { if (it < 1000) it * 1000 else it }?.toInt()
-        val codec = (stream?.codec ?: stream?.format)?.takeIf { it.isNotBlank() }
+    internal fun streamCandidates(
+        tracks: List<Track>, title: String, artists: List<String>, durationSec: Int?, atmos: Boolean,
+    ): List<Track> {
+        val (immersive, stereo) = tracks.partition { it.isDolbyAtmos }
+        val immersiveMatches = if (atmos) pickMatches(immersive, title, artists, durationSec).take(2) else emptyList()
+        val stereoMatches = pickMatches(stereo, title, artists, durationSec).sortedByDescending { track ->
+            when {
+                HI_RES_HINT.containsMatchIn("${track.audioQuality} ${track.format}") -> 2
+                LOSSLESS_HINT.containsMatchIn("${track.audioQuality} ${track.format}") -> 1
+                else -> 0
+            }
+        }
+        return (immersiveMatches + stereoMatches).take(MAX_STREAM_ATTEMPTS)
+    }
+
+    /** Metadata is reported by the server; a quality label alone cannot establish a codec. */
+    internal fun buildStream(
+        addon: MusicAddon,
+        match: Track,
+        stream: StreamResponse?,
+        atmos: Boolean = true,
+        forDownload: Boolean = false,
+    ): Stream? {
+        if (forDownload && !addon.downloadsAllowed || isEncrypted(stream?.encrypted)) return null
+        if (!stream?.error.isNullOrBlank() && stream.url.isNullOrBlank()) return null
+        // HTTPS only: libVLC also opens file://, inline playlists and local paths.
+        val url = (stream?.url?.takeIf { it.isNotBlank() } ?: match.streamURL)
+            ?.takeIf { it.toHttpUrlOrNull()?.isHttps == true } ?: return null
+        val manifestFields = listOf(stream?.manifest, stream?.mediaType)
+        if (manifestFields.any { raw -> !raw.isNullOrBlank() && !raw.trim().equals("none", true) && raw.trim().lowercase() !in MANIFEST_TYPES }) return null
+        val manifestMimeType = (manifestFields + listOf(stream?.mimeType?.substringBefore(';'), stream?.format, match.format))
+            .firstNotNullOfOrNull { raw -> raw?.trim()?.lowercase()?.let(MANIFEST_TYPES::get) }
+            ?: url.toHttpUrl().pathSegments.last().substringAfterLast('.', "").lowercase().let(MANIFEST_TYPES::get)
+        // The downloader writes one response body; a playlist would not be an offline audio file.
+        if (forDownload && manifestMimeType != null) return null
+
+        val qualityText = if (stream != null) {
+            "${stream.quality.orEmpty()} ${stream.streamQuality.orEmpty()} ${stream.audioQuality.orEmpty()} ${stream.format.orEmpty()}"
+        } else {
+            "${match.audioQuality.orEmpty()} ${match.format.orEmpty()}"
+        }
+        val codec = listOf(
+            stream?.codec, stream?.fileCodec, stream?.container, stream?.containerFormat,
+            stream?.mimeType, stream?.format, match.format,
+            url.toHttpUrl().pathSegments.last().substringAfterLast('.', "").takeIf { manifestMimeType == null },
+        ).firstNotNullOfOrNull { raw -> audioCodec(raw)?.takeIf { it in AUDIO_CODECS } }
+        val reportedAtmos = codec == "eac3-joc" || (stream?.atmos != false && codec in setOf(null, "eac3") && (
+            stream?.atmos == true || match.isDolbyAtmos || ATMOS_HINT.containsMatchIn(
+                "$qualityText ${stream?.audioMode.orEmpty()} ${stream?.audioModes?.joinToString(" ").orEmpty()}",
+            )
+        ))
+        if (reportedAtmos && !atmos) return null
+
+        // Servers use Hz or kHz, bps or kbps, sometimes embedded in the quality label.
+        val sampleRateHz = stream?.sampleRate?.let { if (it < 1000) it * 1000 else it }?.positiveInt()
+            ?: KHZ_LABEL.find(qualityText)?.groupValues?.get(1)?.toDoubleOrNull()?.times(1000)?.positiveInt()
+        val bitDepth = stream?.bitDepth?.positiveInt()?.takeIf { it in 8..64 }
+            ?: BIT_DEPTH_LABEL.find(qualityText)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 8..64 }
+        val bitrateKbps = stream?.bitrate?.let { if (it > 3_000) it / 1000 else it }?.positiveInt()
+            ?: KBPS_LABEL.find(qualityText)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+        val reportedQuality = listOf(stream?.quality, stream?.streamQuality, stream?.audioQuality, match.audioQuality)
+            .firstOrNull { !it.isNullOrBlank() }
         val format = listOfNotNull(
             codec?.uppercase(),
-            stream?.bitDepth?.let { "${it.toInt()}-bit" },
+            bitDepth?.let { "$it-bit" },
             sampleRateHz?.let { "${(it / 1000.0).toString().removeSuffix(".0")} kHz" },
         ).joinToString(" ")
         return Stream(
@@ -224,22 +370,43 @@ object MusicAddons {
             label = listOf(addon.name, format).filter { it.isNotBlank() }.joinToString(" · "),
             source = addon.name,
             codec = codec,
-            quality = stream?.quality?.takeIf { it.isNotBlank() },
-            bitDepth = stream?.bitDepth?.toInt(),
+            quality = reportedQuality,
+            bitDepth = bitDepth,
             sampleRateHz = sampleRateHz,
-            bitrateKbps = stream?.bitrate?.let { if (it > 10_000) it / 1000 else it }?.toInt(),
+            bitrateKbps = bitrateKbps,
+            isDolbyAtmos = reportedAtmos,
+            manifestMimeType = manifestMimeType,
         )
+    }
+
+    private fun Double.positiveInt(): Int? = takeIf { it.isFinite() && it >= 1 && it <= Int.MAX_VALUE }?.toInt()
+
+    private fun isEncrypted(element: JsonElement?): Boolean = when (element) {
+        null, JsonNull -> false
+        is JsonPrimitive -> element.content.trim().lowercase() !in setOf("", "0", "false", "none", "null")
+        else -> true
+    }
+
+    /** Keep the provider's Atmos default; disabling it always pins the hint off. */
+    internal fun requestParams(addon: MusicAddon, atmos: Boolean): Map<String, String> = when {
+        atmos -> mapOf(ATMOS to "auto") + addon.params
+        ATMOS in addon.params -> addon.params + (ATMOS to "0")
+        else -> addon.params
     }
 
     internal fun searchQuery(title: String, artists: List<String>): String =
         "${title.replace(FEATURING, "")} ${artists.firstOrNull().orEmpty()}".trim()
 
     /** The first row that is the same recording: same title, version markers, a shared artist and a matching length. */
-    internal fun pickMatch(tracks: List<Track>, title: String, artists: List<String>, durationSec: Int?): Track? {
+    internal fun pickMatch(tracks: List<Track>, title: String, artists: List<String>, durationSec: Int?): Track? =
+        pickMatches(tracks, title, artists, durationSec).firstOrNull()
+
+    private fun pickMatches(tracks: List<Track>, title: String, artists: List<String>, durationSec: Int?): List<Track> {
         val wantedTitle = titleKey(title)
         val wantedArtists = artists.map(::letters).filter { it.isNotEmpty() }
         return tracks
             .filter { track ->
+                if (track.duration != null && (!track.duration.isFinite() || track.duration <= 0)) return@filter false
                 val drift = if (durationSec != null && track.duration != null) abs(track.duration - durationSec) else null
                 val artist = letters(track.artist)
                 val artistMatches = when {
@@ -249,7 +416,7 @@ object MusicAddons {
                 }
                 track.id.isNotBlank() && titleKey(track.title) == wantedTitle && artistMatches &&
                     (drift == null || drift <= DURATION_TOLERANCE_SEC)
-            }.minByOrNull { track ->
+            }.sortedBy { track ->
                 if (durationSec != null && track.duration != null) abs(track.duration - durationSec) else Double.MAX_VALUE
             }
     }
@@ -267,15 +434,29 @@ object MusicAddons {
         return core to text.split(WORD_SPLIT).filter { it in VERSION_WORDS }.toSet()
     }
 
-    private inline fun <reified T> get(base: String, segments: List<String>, params: Map<String, String>): T {
+    private suspend inline fun <reified T> get(base: String, segments: List<String>, params: Map<String, String>): T {
+        if (Stores.settings.value.offlineMode) throw IOException("Add-ons are unavailable in offline mode")
         val url = base.toHttpUrl().newBuilder().apply {
             segments.forEach { addPathSegment(it) }
             params.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
+        if (!url.isHttps) throw IOException("Not an HTTPS add-on address")
         val request = Request.Builder().url(url).header("Accept", "application/json").build()
-        baseClient.newBuilder().proxy(YouTube.proxy).build().newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            return json.decodeFromString(response.body.string())
+        val call = baseClient.newBuilder().proxy(YouTube.proxy).followSslRedirects(false).build().newCall(request)
+        val body = suspendCancellableCoroutine<String> { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = continuation.resumeWith(kotlin.Result.failure(e))
+                override fun onResponse(call: Call, response: Response) {
+                    continuation.resumeWith(runCatching {
+                        response.use {
+                            if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+                            it.body.string()
+                        }
+                    })
+                }
+            })
         }
+        return json.decodeFromString(body)
     }
 }
