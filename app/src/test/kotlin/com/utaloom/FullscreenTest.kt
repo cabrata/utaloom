@@ -16,7 +16,6 @@ import java.awt.GraphicsEnvironment
 import java.awt.Robot
 import java.awt.Window
 import java.awt.event.KeyEvent
-import java.awt.event.InputEvent
 import java.awt.event.WindowEvent
 import javax.accessibility.Accessible
 import javax.accessibility.AccessibleContext
@@ -73,7 +72,6 @@ class FullscreenTest {
             check(Player.state.value == paused) { "Exiting fullscreen must preserve paused playback and queue" }
             capture("restored")
             println("PASS: fullscreen button restores original window bounds and decorations")
-            val robot = Robot()
             // ponytail: direct Canvas events test shortcuts; use an isolated desktop for OS key delivery.
             fun key(code: Int) = onEdt {
                 val target = checkNotNull(canvas(w)) { "Compose render surface missing" }
@@ -136,13 +134,10 @@ class FullscreenTest {
                 }
             }
             val small = onEdt { w.bounds }
-            val target = onEdt { checkNotNull(find(w, "Full screen (F11)")?.accessibleComponent).let { java.awt.Rectangle(it.locationOnScreen, it.size) } }
-            robot.mouseMove(target.x + target.width / 2, target.y + target.height / 2)
-            robot.mousePress(InputEvent.BUTTON1_DOWN_MASK)
-            robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK)
-            robot.waitForIdle()
+            // Native accessibility avoids Robot's physical/logical pixel mismatch on scaled Windows displays.
+            click(w, "Full screen (F11)")
             await("Enter before stopping", condition = ::fillsDisplay)
-            println("PASS: fully onscreen fullscreen control accepts real mouse click at 900x600")
+            println("PASS: fullscreen control is onscreen and activates at 900x600")
             Player.stop()
             await("Stopping restores window", stableMillis = 300) { onEdt { w.placement == WindowPlacement.Floating && w.bounds == small && w.insets == originalInsets } }
             key(KeyEvent.VK_F11)
