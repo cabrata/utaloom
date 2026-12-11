@@ -215,6 +215,15 @@ tasks.register<JavaExec>("togetherAcceptance") {
 // Keep tests away from the user's real library/settings.
 tasks.withType<Test>().configureEach {
     environment("XDG_DATA_HOME", layout.buildDirectory.dir("test-data").get().asFile.absolutePath)
+    environment("APPDATA", layout.buildDirectory.dir("test-data").get().asFile.absolutePath)
+    if (System.getProperty("os.name").lowercase().contains("win")) {
+        dependsOn(fetchVlc)
+        val vlc = vlcBundleRoot.get().dir("windows").asFile
+        inputs.files(vlc.resolve("libvlc.dll"), vlc.resolve("libvlccore.dll"))
+        inputs.dir(vlc.resolve("plugins"))
+        systemProperty("jna.library.path", vlc.absolutePath)
+        environment("VLC_PLUGIN_PATH", vlc.resolve("plugins").absolutePath)
+    }
     // Show the active test and real errors so native/network hangs are visible in CI.
     testLogging {
         events("started", "passed", "skipped", "failed")

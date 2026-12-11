@@ -103,6 +103,16 @@ class AudioEffectsTest {
     }
 
     @Test
+    fun windowsVolumeUsesIndependentOutput() {
+        val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+        for (pitch in listOf(0, 7, -5)) {
+            val options = audioEngineOptions(pitch)
+            assertEquals("Only Windows needs DirectSound stream volume", windows, options.contains("--aout=directsound"))
+            assertEquals("Windows must not save VLC volume", windows, options.contains("--no-volume-save"))
+        }
+    }
+
+    @Test
     fun realNativeSinePitchAcceptance() {
         assumeTrue("libVLC required for real native fixture", NativeLibs.discoverVlc() == null)
         assumeTrue("libvlccore required for real native pitch shift", LibVlcCore.INSTANCE != null)

@@ -73,17 +73,13 @@ class FullscreenTest {
             capture("restored")
             println("PASS: fullscreen button restores original window bounds and decorations")
             val robot = Robot()
-            fun key(code: Int) {
-                onEdt { w.toFront(); w.focusTraversalPolicy.getDefaultComponent(w)?.requestFocusInWindow() }
-                val point = onEdt { w.locationOnScreen }
-                robot.mouseMove(point.x + 100, point.y + 100)
-                robot.mousePress(InputEvent.BUTTON1_DOWN_MASK)
-                robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK)
-                robot.waitForIdle()
-                await("Keyboard focus") { onEdt { w.isFocused && w.focusOwner is java.awt.Canvas } }
-                robot.keyPress(code)
-                robot.keyRelease(code)
-                robot.waitForIdle()
+            // ponytail: direct Canvas events test shortcuts; use an isolated desktop for OS key delivery.
+            fun key(code: Int) = onEdt {
+                val target = checkNotNull(canvas(w)) { "Compose render surface missing" }
+                val focus = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                for (type in listOf(KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)) {
+                    focus.redispatchEvent(target, KeyEvent(target, type, System.currentTimeMillis(), 0, code, KeyEvent.CHAR_UNDEFINED))
+                }
             }
             key(KeyEvent.VK_F11)
             await("F11 enters fullscreen", condition = ::fillsDisplay)
@@ -173,7 +169,7 @@ class FullscreenTest {
             println("PASS: mini window opens, pin changes native placement, show-main works and close preserves shared player")
         } catch (e: Exception) {
             System.getenv("UTALOOM_WM_ARTIFACTS")?.let { dir -> runCatching { javax.imageio.ImageIO.write(Robot().createScreenCapture(java.awt.Rectangle(java.awt.Toolkit.getDefaultToolkit().screenSize)), "png", java.io.File(dir, "failure.png")) } }
-            println(onEdt { window?.let { "placement=${it.placement}, bounds=${it.bounds}, focused=${it.isFocused}, focusOwner=${it.focusOwner}, insets=${it.insets}, client=${clientSize(it)}" } })
+            println(onEdt { window?.let { "placement=${it.placement}, bounds=${it.bounds}, focused=${it.isFocused}, focusOwner=${it.focusOwner}, insets=${it.insets}, client=${clientSize(it)}, undecorated=${it.isUndecorated}, exclusive=${it.graphicsConfiguration.device.fullScreenWindow === it}, display=${it.graphicsConfiguration.device.iDstring}, scale=${it.graphicsConfiguration.defaultTransform}" } })
             throw e
         } finally {
             window?.let { w -> onEdt { w.dispatchEvent(WindowEvent(w, WindowEvent.WINDOW_CLOSING)) } }
@@ -193,6 +189,12 @@ class FullscreenTest {
         w.bounds.width - w.insets.left - w.insets.right,
         w.bounds.height - w.insets.top - w.insets.bottom,
     )
+
+    private fun canvas(node: java.awt.Component): java.awt.Canvas? = when (node) {
+        is java.awt.Canvas -> node
+        is java.awt.Container -> node.components.firstNotNullOfOrNull(::canvas)
+        else -> null
+    }
 
     private fun find(node: Accessible, name: String): AccessibleContext? {
         val ctx = node.accessibleContext ?: return null

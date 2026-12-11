@@ -239,6 +239,8 @@ internal fun runApp(exitProcessOnExit: Boolean) {
                         if (window.placement != want) window.placement = want
                         windowState.placement = want
                     }
+                    // AWT leaves physical-pixel insets after fullscreen on HiDPI Windows; refresh the frame.
+                    if (!fullscreen) window.isResizable = window.isResizable
                     kotlinx.coroutines.delay(50)
                 }
             }

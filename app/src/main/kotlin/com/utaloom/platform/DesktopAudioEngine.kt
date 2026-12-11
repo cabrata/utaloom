@@ -41,6 +41,11 @@ fun audioEngineOptions(pitch: Int = 0): List<String> {
     return buildList {
         add("--no-video")
         add("--network-caching=1500")
+        if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            // MMDevice cubes volume into the Windows mixer; DirectSound keeps it on the stream.
+            add("--aout=directsound")
+            add("--no-volume-save")
+        }
         add("--audio-filter=$filterChain")
         if (boundedPitch != 0) {
             add("--pitch-shift=$boundedPitch")
