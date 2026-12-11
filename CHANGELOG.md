@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Android v1.10.0 feature ports: personalized song radio, lrc.red as first default lyrics provider, stable lyric clock, RTL rendering, lyric timing and local sharing.
+- Material / Utaloom Glass style selection, true-black theme, categorized searchable Settings and artwork-led library shelves.
+- Download-only mode, download quality preferences, auto-download for new likes, task cancellation and storage management.
+- Dolby Atmos-aware add-on handling, source quality controls, audio pipeline details and native audio output selection.
+- Encore yearly recap based on dated measured listening, with manual stories and local summary export.
+- Optional YouTube like-change sync and non-destructive imports of liked songs and saved collections.
+- Save queue as local playlist; persistent queue and radio/error behavior preferences.
+
+### Fixed
+- Crossfade now overlaps preloaded players instead of skipping the outgoing track's tail; prepared-track transitions and room bypass preserve volume.
+- Removed duplicate listening-time recorder; preserve current track when saving queues longer than 500 songs.
+- Offline transport blocks network extraction; cached lyrics and pending scrobbles remain usable offline.
+- Scrobble retry preserves pending listens during transient failures and account/consent changes.
+- Backup round-trips new safe preferences, dated measurements and lyric offsets while excluding credentials.
+
 ## [v1.5.0] - 2026-11-15
 
 ### Added

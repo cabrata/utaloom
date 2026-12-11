@@ -24,17 +24,27 @@ Both platforms compile the same Utaloom UI, library, extraction, lyrics and List
 
 - Home feed, Explore (new releases, moods & genres, charts), search with suggestions and filters
 - Albums, artists, playlists, podcasts, "Listen again"
-- Player with queue, shuffle, repeat, radio (endless autoplay), sleep timer, volume normalization
+- Player with queue, shuffle, repeat, personalized song radio, sleep timer, volume normalization, native equalizer, speed and pitch controls
+- Preloaded transitions with crossfade and reduced-gap playback; silence analysis for downloaded audio
+- Save the displayed queue as a local playlist
 - Native full-screen player that hides the window title bar and system taskbar. Use the full-screen button or F11, and Esc to exit
 - Spotify Canvas: muted video loops in the expanded player, with a first-frame fade and cover-art fallback. Sign in under **Settings → Spotify (Canvas)** and enable **Spotify Canvas**. The player also has a Canvas toggle
-- Synced lyrics with word-by-word (karaoke) highlighting. Providers: BetterLyrics, LrcLib, KuGou, Paxsenix, LyricsPlus (off by default), Zemer, YouTube subtitles, YouTube Music. They are tried in order with fallback, and you can reorder or toggle them in Settings → Lyrics providers
+- Synced lyrics with word-by-word (karaoke) highlighting. Providers: lrc.red, BetterLyrics, LrcLib, KuGou, Paxsenix, LyricsPlus (off by default), Zemer, YouTube subtitles, YouTube Music. They are tried in order with fallback, and you can reorder or toggle them in Settings → Lyrics providers
 - Offline lyrics romanization for Japanese (Romaji), Korean (Romaja), Chinese (Pinyin), Hindi, Punjabi and the Cyrillic-script languages (Russian, Ukrainian, Serbian, Bulgarian, Belarusian, Kyrgyz, Macedonian), with per-language toggles and an optional "romanization as main line" mode
 - Library: liked songs, history, local playlists, saved albums/artists/playlists
-- Optional YouTube account login (cookie) to see your own library and recommendations
-- Downloads for offline playback
+- YouTube and Spotify sign-in using bundled Chromium, with manual YouTube cookie entry as a fallback
+- Explicit non-destructive imports of YouTube liked songs and saved collections; optional future like/unlike sync with account-isolated pending changes
+- Download-only mode, independent download quality, auto-download for new likes, cancellation and storage management
+- Cached lyrics offline, per-song timing adjustments, RTL lyrics, text sharing and PNG export
+- Audio quality/pipeline details distinguish source reports from selected VLC track metadata; native output-device selection
+- BitChord-compatible music add-ons, including supported HTTPS HLS/DASH and provider-reported Dolby Atmos formats, with YouTube fallback
 - **Listen Together**: listen in sync with friends in a shared room
-- Dynamic theme from album art, light/dark mode
-- System tray, media keys, keyboard shortcuts, MPRIS on Linux (desktop media controls)
+- Material and Utaloom Glass interface choices, artwork-based accents, system/light/dark/black themes
+- Categorized, searchable Settings with desktop navigation and a compact category picker
+- Encore yearly listening recap from dated measured playback, with manual stories and local summary export
+- Last.fm and ListenBrainz opt-in scrobbling with persistent offline retry; Discord Rich Presence
+- System tray, media keys, global keyboard shortcuts, mini player, Dynamic Island and MPRIS on Linux
+- Portable library/settings backups with credential exclusion and merge-only restore
 
 ## Install
 
@@ -83,12 +93,14 @@ The default server is `wss://utaloom.caliph.dev/ws`. You can change it in **Sett
 
 ## Signing in
 
-Utaloom has no embedded browser, so sign-in uses your YouTube Music cookie:
+Open **Settings > Accounts & integrations > Sign in with browser**. Installers bundle Chromium; source builds may download it on first use. Spotify Canvas has its own sign-in on the same page.
+
+Manual YouTube cookie fallback:
 
 1. Open https://music.youtube.com in your browser and sign in.
-2. Open DevTools (F12) → Network, reload, click any request to `music.youtube.com`.
-3. Copy the full `Cookie` request header.
-4. Paste it in **Settings → Account**.
+2. Open DevTools (F12), choose Network, reload, and select a request to `music.youtube.com`.
+3. Copy the full `Cookie` request header value.
+4. Paste it through **Settings > Accounts & integrations > Paste cookie**.
 
 The cookie is stored only on your device and is **not encrypted**. On Linux the settings file is owner-only. On Windows it inherits your user-profile folder permissions. Treat it like a password and never share `settings.json`.
 
@@ -128,7 +140,11 @@ Project layout:
 
 ## Limitations
 
-Not available on desktop yet: Google sign-in through a web page, account sync of likes/playlists back to YouTube, equalizer, crossfade, song recognition, widgets, Discord rich presence, Chromecast.
+Android and desktop remain separate applications. Current Android reference: **v1.10.0**, commit `3d5f33a`. See [Android parity notes](docs/android-parity.md) for implemented ports and platform limits.
+
+Not implemented: Android home-screen widgets, Quick Settings tiles, music alarms, song recognition, Chromecast, full bidirectional playlist editing, Android database ZIP import, and automatic metered/Wi-Fi detection. The Glass interface adapts Android's visual language to desktop; Android runtime shaders and system sheets are not copied.
+
+Silence detection analyzes downloaded tracks and reuses confirmed ranges on replay, not live streaming PCM. Preloading reduces transition gaps but does not promise sample-perfect gapless playback. Codec/Atmos labels describe reported or selected encoded audio, not verified spatial rendering or bit-perfect output. Encore cannot reconstruct per-track yearly rankings from older lifetime totals.
 
 Some tracks may be unavailable because of YouTube client restrictions, regional rules or authentication requirements. Stream extraction uses direct URLs supported by VLC. It intentionally does not advertise SABR or bounded-range playback support. Downloads can use bounded ranges. The interface is currently English. Windows installers are unsigned, so SmartScreen may display a warning.
 
