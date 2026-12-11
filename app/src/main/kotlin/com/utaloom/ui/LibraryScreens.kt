@@ -11,7 +11,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,7 +83,7 @@ private suspend fun exportPlaylist(p: LocalPlaylist): Boolean =
 private fun knownSongs(lib: LibraryState): List<Song> =
     (lib.history + lib.liked + lib.playlists.flatMap { it.songs } + lib.downloadedSongs.values + lib.songCatalog.values + Stores.queue.value.songs).distinctBy { it.id }
 
-private fun downloadedSongs(lib: LibraryState): List<Song> {
+internal fun downloadedSongs(lib: LibraryState): List<Song> {
     val known = knownSongs(lib).associateBy { it.id }
     return lib.downloaded.keys.map { lib.downloadedSongs[it] ?: known[it] ?: Song(it, it, emptyList()) }
 }
@@ -97,9 +102,10 @@ private fun visibleSongs(songs: List<Song>, query: String, sort: String, hideExp
 private fun LibrarySelect(value: String, options: List<String>, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton({ open = true }) { Text(value); Icon(Icons.Default.ArrowDropDown, null) }
+        val interaction = rememberControlInteraction()
+        OutlinedButton({ open = true }, Modifier.desktopControl(interaction), interactionSource = interaction) { Text(value); Icon(Icons.Default.ArrowDropDown, null) }
         DropdownMenu(open, { open = false }) {
-            options.forEach { option -> DropdownMenuItem({ Text(option) }, { onSelect(option); open = false }) }
+            options.forEach { option -> DropdownMenuItem({ Text(option) }, { onSelect(option); open = false }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) }
         }
     }
 }
@@ -108,8 +114,9 @@ private fun LibrarySelect(value: String, options: List<String>, onSelect: (Strin
 private fun LibrarySearch(query: String, onQuery: (String) -> Unit, sort: String, onSort: (String) -> Unit, options: List<String> = listOf("Original order", "Title", "Artist", "Duration")) {
     @Composable
     fun SearchField(modifier: Modifier) {
-        OutlinedTextField(query, onQuery, modifier, placeholder = { Text("Search this collection") }, singleLine = true,
-            leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (query.isNotEmpty()) IconButton({ onQuery("") }) { Icon(Icons.Default.Close, "Clear search") } })
+        OutlinedTextField(query, onQuery, modifier, label = { Text("Search this collection") }, singleLine = true,
+            shape = if (isUtaloomGlass) GlassButtonShape else MaterialTheme.shapes.extraSmall,
+            leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (query.isNotEmpty()) IconButton({ onQuery("") }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Icon(Icons.Default.Close, "Clear search") } })
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
         if (maxWidth < 552.dp) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -125,7 +132,7 @@ private fun LibrarySearch(query: String, onQuery: (String) -> Unit, sort: String
 @Composable
 private fun SongsHeader(title: String, songs: List<Song>) {
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineLarge)
+        Text(title, style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
         Text("${songs.size} songs • ${formatTime(songs.sumOf { (it.duration ?: 0) * 1000L })}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ Player.playQueue(songs, title = title) }, enabled = songs.isNotEmpty()) { Icon(Icons.Default.PlayArrow, null); Text("Play") }
@@ -157,6 +164,8 @@ private fun LibraryConfirm(title: String, message: String, onDismiss: () -> Unit
 @Composable
 fun LibraryScreen() {
     val lib by Stores.library.state.collectAsState()
+    val settings by Stores.settings.state.collectAsState()
+    val glass = isUtaloomGlass
     var account by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("All") }
     var query by remember { mutableStateOf("") }
@@ -169,24 +178,61 @@ fun LibraryScreen() {
     var fileImport by remember { mutableStateOf(false) }
     val importing by PlaylistImports.progress.collectAsState()
     val scope = rememberCoroutineScope()
+    fun importJson() {
+        fileBusy = true
+        scope.launch {
+            try { imported = readPlaylistFile() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { message = "Could not import playlist. Check that the file is valid Utaloom JSON." }
+            finally { fileBusy = false }
+        }
+    }
     @Composable
     fun LibraryActions() {
-        TextButton({ create = true }) { Text("New playlist") }
-        TextButton({
-            fileBusy = true
-            scope.launch {
-                try { imported = readPlaylistFile() }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { message = "Could not import playlist. Check that the file is valid Utaloom JSON." }
-                finally { fileBusy = false }
+        if (glass) {
+            val createInteraction = rememberControlInteraction()
+            Button({ create = true }, Modifier.desktopControl(createInteraction), shape = GlassButtonShape, interactionSource = createInteraction) {
+                Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("New playlist")
             }
-        }, enabled = !fileBusy) { Text(if (fileBusy) "Importing…" else "Import JSON") }
-        TextButton({ fileImport = true }, enabled = !fileBusy) { Text("Import Spotify CSV / M3U") }
-        TextButton({ linkImport = true }) { Text(if (importing != null) "Importing…" else "Import from Spotify / YT Music") }
+            var open by remember { mutableStateOf(false) }
+            val importInteraction = rememberControlInteraction()
+            Box {
+                OutlinedButton({ open = true }, Modifier.desktopControl(importInteraction, enabled = !fileBusy), enabled = !fileBusy,
+                    shape = GlassButtonShape, interactionSource = importInteraction) {
+                    Text(if (fileBusy) "Importing…" else "Import playlist"); Icon(Icons.Default.ArrowDropDown, null)
+                }
+                DropdownMenu(open, { open = false }) {
+                    DropdownMenuItem({ Text("Utaloom JSON") }, { open = false; importJson() }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
+                    DropdownMenuItem({ Text("Spotify CSV / M3U") }, { open = false; fileImport = true }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
+                    DropdownMenuItem({ Text(if (settings.offlineMode) "Spotify / YT Music link (online only)" else "Spotify / YT Music link") },
+                        { open = false; linkImport = true }, enabled = !settings.offlineMode, modifier = Modifier.pointerHoverIcon(if (settings.offlineMode) PointerIcon.Default else PointerIcon.Hand))
+                }
+            }
+        } else {
+            TextButton({ create = true }) { Text("New playlist") }
+            TextButton({ importJson() }, enabled = !fileBusy) { Text(if (fileBusy) "Importing…" else "Import JSON") }
+            TextButton({ fileImport = true }, enabled = !fileBusy) { Text("Import Spotify CSV / M3U") }
+            TextButton({ linkImport = true }, enabled = !settings.offlineMode) { Text(if (importing != null) "Importing…" else "Import from Spotify / YT Music") }
+        }
     }
     @Composable
     fun Header() {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (glass) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (maxWidth < 620.dp * LocalDensity.current.fontScale || account) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Your library", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
+                            if (!account) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { LibraryActions() }
+                        }
+                    } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Your library", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f).semantics { heading() })
+                        LibraryActions()
+                    }
+                }
+                Text(if (account) "Your saved YouTube Music collections." else "Playlists and music you keep close.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (!account && maxWidth < 600.dp * LocalDensity.current.fontScale) {
                 Column {
                     SectionTitle("Your library")
@@ -195,15 +241,16 @@ fun LibraryScreen() {
             } else SectionTitle("Your library", action = if (account) null else ({ LibraryActions() }))
         }
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            FilterChip(!account, { account = false }, { Text("On this device") })
-            FilterChip(account, { account = true }, { Text("YouTube account") })
+            FilterChip(!account, { account = false }, { Text("On this device") }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
+            FilterChip(account, { account = true }, { Text("YouTube account") }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
         }
     }
     if (account) AccountLibrary(Modifier.fillMaxSize(), header = { Header() })
     else VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item { Header() }
         item {
-            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (glass) GlassLibraryLinks(lib)
+            else FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ Nav.go(Screen.SongList("Liked songs", "liked")) }) { Text("Liked (${lib.liked.size})") }
                 OutlinedButton({ Nav.go(Screen.SongList("Listening history", "history")) }) { Text("History (${lib.history.size})") }
                 OutlinedButton({ Nav.go(Screen.SongList("Downloads", "downloads")) }) { Text("Downloads (${lib.downloaded.size})") }
@@ -220,14 +267,21 @@ fun LibraryScreen() {
         val match: (String) -> Boolean = { query.isBlank() || it.contains(query.trim(), true) }
         val local = lib.playlists.filter { match(it.name) }.let { if (sort == "Title") it.sortedBy { p -> p.name.lowercase(Locale.ROOT) } else it.reversed() }
         if (filter == "All" || filter == "Local playlists") {
-            item { SectionTitle("Local playlists") }
-            if (local.isEmpty()) item { Text("No playlists here. Create one or import a JSON file.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            items(local, key = { "local-${it.id}" }) { p ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(10.dp)).clickable { Nav.go(Screen.LocalPlaylist(p.id)) }.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Thumb(p.songs.firstOrNull()?.thumbnail, 56.dp)
-                    Column(Modifier.weight(1f)) { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${p.songs.size} songs", style = MaterialTheme.typography.bodySmall) }
-                    Icon(Icons.Default.ChevronRight, null)
+            if (glass && filter == "All") {
+                item { GlassPlaylistShelf(local, query.isNotBlank(), { create = true }, { filter = "Local playlists" }) }
+            } else {
+                item { SectionTitle("Local playlists") }
+                if (local.isEmpty()) item { Text(if (query.isBlank()) "No playlists here. Create one or import a JSON file." else "No playlists match your search.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                items(local, key = { "local-${it.id}" }) { p ->
+                    val interaction = rememberControlInteraction()
+                    Surface(onClick = { Nav.go(Screen.LocalPlaylist(p.id)) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).desktopControl(interaction),
+                        shape = RoundedCornerShape(10.dp), color = Color.Transparent, interactionSource = interaction) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Thumb(p.songs.firstOrNull()?.thumbnail, 56.dp)
+                            Column(Modifier.weight(1f)) { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${p.songs.size} songs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            Icon(Icons.Default.ChevronRight, null)
+                        }
+                    }
                 }
             }
         }
@@ -250,17 +304,96 @@ fun LibraryScreen() {
     message?.let { msg -> AlertDialog(onDismissRequest = { message = null }, text = { Text(msg) }, confirmButton = { TextButton({ message = null }) { Text("OK") } }) }
 }
 
+// Plain collection links keep daily actions separate from artwork-led playlists.
+@Composable
+private fun GlassLibraryLinks(lib: LibraryState) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
+        val wide = maxWidth >= 720.dp * LocalDensity.current.fontScale
+        @Composable
+        fun Links(modifier: Modifier = Modifier) {
+            GlassLibraryLink("Downloads", "${lib.downloaded.size}", Icons.Default.Download, modifier) { Nav.go(Screen.SongList("Downloads", "downloads")) }
+            GlassLibraryLink("Liked songs", "${lib.liked.size}", Icons.Default.FavoriteBorder, modifier) { Nav.go(Screen.SongList("Liked songs", "liked")) }
+            GlassLibraryLink("History", "${lib.history.size}", Icons.Default.History, modifier) { Nav.go(Screen.SongList("Listening history", "history")) }
+        }
+        Column {
+            if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Links(Modifier.weight(1f)) }
+            else Column { Links(Modifier.fillMaxWidth()); HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton({ Nav.go(Screen.SongList("Most played", "top")) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Most played") }
+                TextButton({ Nav.go(Screen.Statistics) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Statistics") }
+                TextButton({ Nav.go(Screen.Encore) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Listening recap") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassLibraryLink(title: String, count: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    val interaction = rememberControlInteraction()
+    TextButton(onClick, modifier.heightIn(min = 60.dp).desktopControl(interaction), shape = RoundedCornerShape(10.dp),
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface), interactionSource = interaction,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)) {
+        Icon(icon, null, Modifier.size(24.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(count, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Default.ChevronRight, null, Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun GlassPlaylistShelf(playlists: List<LocalPlaylist>, filtered: Boolean, onCreate: () -> Unit, onShowAll: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 24.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Local playlists", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+            if (playlists.isNotEmpty()) TextButton(onShowAll, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Show all (${playlists.size})") }
+        }
+        if (playlists.isEmpty()) Text(if (filtered) "No playlists match your search." else "Make a playlist or import one you already love.",
+            Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        HScrollRow(PaddingValues(horizontal = 24.dp), Arrangement.spacedBy(16.dp)) {
+            item(key = "create-local-playlist") {
+                val interaction = rememberControlInteraction()
+                OutlinedButton(onCreate, Modifier.width(152.dp).height(206.dp).desktopControl(interaction), shape = RoundedCornerShape(12.dp),
+                    interactionSource = interaction, contentPadding = PaddingValues(12.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Icon(Icons.Default.Add, null, Modifier.size(32.dp)); Text("New playlist", maxLines = 2)
+                    }
+                }
+            }
+            items(playlists.take(12), key = { "shelf-local-${it.id}" }) { playlist ->
+                val interaction = rememberControlInteraction()
+                Surface(onClick = { Nav.go(Screen.LocalPlaylist(playlist.id)) }, modifier = Modifier.width(152.dp).desktopControl(interaction),
+                    shape = RoundedCornerShape(12.dp), color = Color.Transparent, interactionSource = interaction) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Thumb(playlist.songs.firstOrNull()?.thumbnail, 152.dp, RoundedCornerShape(12.dp))
+                        Text(playlist.name, Modifier.padding(horizontal = 2.dp), style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${playlist.songs.size} songs", Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SavedLibraryRow(kind: String, ref: SavedRef) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(10.dp)).clickable {
-        Nav.go(when (kind) { "album" -> Screen.Album(ref.id); "artist" -> Screen.Artist(ref.id); else -> Screen.Playlist(ref.playlistId ?: ref.id) })
-    }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Thumb(ref.thumbnail, 56.dp)
-        Column(Modifier.weight(1f)) {
-            Text(ref.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ref.subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    val interaction = rememberControlInteraction()
+    Surface(onClick = { Nav.go(when (kind) { "album" -> Screen.Album(ref.id); "artist" -> Screen.Artist(ref.id); else -> Screen.Playlist(ref.playlistId ?: ref.id) }) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).desktopControl(interaction), shape = RoundedCornerShape(10.dp),
+        color = Color.Transparent, interactionSource = interaction) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Thumb(ref.thumbnail, 56.dp)
+            Column(Modifier.weight(1f)) {
+                Text(ref.title, style = if (isUtaloomGlass) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ref.subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            val unsaveInteraction = rememberControlInteraction()
+            IconButton({ Library.toggleSaved(kind, ref) }, Modifier.desktopControl(unsaveInteraction), interactionSource = unsaveInteraction) {
+                Icon(Icons.Default.Favorite, "Unsave ${ref.title}", tint = MaterialTheme.colorScheme.primary)
+            }
         }
-        IconButton({ Library.toggleSaved(kind, ref) }) { Icon(Icons.Default.Favorite, "Unsave ${ref.title}", tint = MaterialTheme.colorScheme.primary) }
     }
 }
 
@@ -276,9 +409,9 @@ private fun AccountLibrary(modifier: Modifier, header: @Composable () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(tab, settings.cookie, settings.contentLanguage, settings.contentCountry, refresh) {
-        entries = emptyList(); continuation = null; error = null
-        if (settings.cookie == null) return@LaunchedEffect
+    LaunchedEffect(tab, settings.cookie, settings.contentLanguage, settings.contentCountry, settings.offlineMode, refresh) {
+        entries = emptyList(); continuation = null; error = null; busy = false
+        if (settings.offlineMode || settings.cookie == null) return@LaunchedEffect
         busy = true
         try {
             val browseId = when (tab) { "Songs" -> "FEmusic_liked_videos"; "Albums" -> "FEmusic_liked_albums"; "Artists" -> "FEmusic_library_corpus_track_artists"; else -> "FEmusic_liked_playlists" }
@@ -293,6 +426,11 @@ private fun AccountLibrary(modifier: Modifier, header: @Composable () -> Unit) {
     val songs = shown.filterIsInstance<SongItem>().map { it.toSong() }
     VScrollColumn(modifier, contentPadding = PaddingValues(bottom = 32.dp)) {
         item { header() }
+        if (settings.offlineMode) {
+            item { Text("Account collections need a connection. Your local playlists and downloaded songs remain available.", Modifier.padding(24.dp)) }
+            item { TextButton({ Nav.go(Screen.SongList("Downloads", "downloads")) }, Modifier.padding(horizontal = 24.dp).pointerHoverIcon(PointerIcon.Hand)) { Text("Open downloads") } }
+            return@VScrollColumn
+        }
         if (settings.cookie == null) {
             item { Text("Sign in from Settings to access your YouTube Music library.", Modifier.padding(24.dp)) }
             item { TextButton({ Nav.go(Screen.Settings) }, Modifier.padding(horizontal = 24.dp)) { Text("Open Settings") } }

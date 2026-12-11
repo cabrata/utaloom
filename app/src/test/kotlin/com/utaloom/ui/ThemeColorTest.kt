@@ -3,6 +3,8 @@ package com.utaloom.ui
 import androidx.compose.ui.graphics.Color
 import org.junit.Test
 import kotlin.math.abs
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 
 class ThemeColorTest {
     @Test
@@ -27,6 +29,69 @@ class ThemeColorTest {
         listOf(false, true).forEach { dark ->
             val scheme = schemeFromSeed(DefaultSeed, dark)
             check(scheme.primary.alpha == 1f && scheme.background.alpha == 1f)
+        }
+    }
+
+    @Test
+    fun materialStyleKeepsExistingPaletteAndUnknownStylesFallBack() {
+        listOf(DefaultSeed, Color.Red, Color.Green, Color.Gray).forEach { seed ->
+            listOf(false, true).forEach { dark ->
+                val original = schemeFromSeed(seed, dark)
+                listOf("material", "unknown").forEach { style ->
+                    val actual = appColorScheme(seed, dark, style)
+                    check(actual.primary == original.primary && actual.background == original.background)
+                    check(actual.surfaceContainerLow == original.surfaceContainerLow && actual.onSurface == original.onSurface)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun glassAndTrueBlackKeepTextReadableOnEveryContentPlane() {
+        fun contrast(a: Color, b: Color): Float {
+            val first = a.luminance()
+            val second = b.luminance()
+            return (maxOf(first, second) + 0.05f) / (minOf(first, second) + 0.05f)
+        }
+        (listOf(DefaultSeed, Color.White, Color.Black, Color.Gray) + (0 until 360).flatMap { hue ->
+            listOf(0.35f, 0.5f, 0.9f).map { saturation -> Color.hsv(hue.toFloat(), saturation, 1f) }
+        }).forEach { seed ->
+            listOf("material", "glass").forEach { style ->
+                listOf(false, true).forEach { dark ->
+                    listOf(false, true).forEach { black ->
+                        val scheme = appColorScheme(seed, dark, style, black)
+                        fun readable(foreground: Color, background: Color, pair: String) {
+                            val ratio = contrast(foreground, background)
+                            check(ratio >= 4.5f) { "$pair contrast=$ratio seed=$seed style=$style dark=$dark black=$black foreground=$foreground background=$background" }
+                        }
+                        if (black) check(listOf(scheme.background, scheme.surface, scheme.surfaceDim, scheme.surfaceContainerLowest, scheme.surfaceContainerLow).all { it == Color.Black })
+                        readable(scheme.onPrimary, scheme.primary, "onPrimary/primary")
+                        readable(scheme.onPrimaryContainer, scheme.primaryContainer, "onPrimaryContainer/primaryContainer")
+                        readable(scheme.onBackground, scheme.background, "onBackground/background")
+                        listOf(
+                            "surface" to scheme.surface,
+                            "surfaceVariant" to scheme.surfaceVariant,
+                            "surfaceDim" to scheme.surfaceDim,
+                            "surfaceBright" to scheme.surfaceBright,
+                            "surfaceContainerLowest" to scheme.surfaceContainerLowest,
+                            "surfaceContainerLow" to scheme.surfaceContainerLow,
+                            "surfaceContainer" to scheme.surfaceContainer,
+                            "surfaceContainerHigh" to scheme.surfaceContainerHigh,
+                            "surfaceContainerHighest" to scheme.surfaceContainerHighest,
+                        ).forEach { (name, surface) ->
+                            readable(scheme.onSurface, surface, "onSurface/$name")
+                            readable(scheme.onSurfaceVariant, surface, "onSurfaceVariant/$name")
+                        }
+                        if (style == "glass") {
+                            // Frosting uses 92% neutral scrim; verify both extreme artwork backdrops.
+                            listOf(Color.Black, Color.White).forEach { cover ->
+                                val chrome = scheme.surfaceContainerLow.copy(alpha = 0.92f).compositeOver(cover)
+                                readable(scheme.onSurfaceVariant, chrome, "onSurfaceVariant/glassChrome($cover)")
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
