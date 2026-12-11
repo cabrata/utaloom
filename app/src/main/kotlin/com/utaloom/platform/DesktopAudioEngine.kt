@@ -4,7 +4,10 @@ import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.utaloom.data.Stores
+import uk.co.caprica.vlcj.binding.lib.LibVlc
+import uk.co.caprica.vlcj.binding.support.strings.NativeString
 import uk.co.caprica.vlcj.factory.MediaPlayerFactory
+import uk.co.caprica.vlcj.media.AudioTrackInfo
 import uk.co.caprica.vlcj.player.base.MediaPlayer
 import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
 
@@ -75,8 +78,22 @@ private class DesktopAudioEngine(
 ) : AudioEngine {
     private val listeners = mutableMapOf<AudioEngine.Listener, MediaPlayerEventAdapter>()
     private var lastEqEnabled = false
+    @Volatile private var requestedVolume: Int? = null
 
     init {
+        player.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
+            override fun playing(mediaPlayer: MediaPlayer) = reapplyVolume()
+            override fun paused(mediaPlayer: MediaPlayer) = reapplyVolume()
+            override fun volumeChanged(mediaPlayer: MediaPlayer, volume: Float) {
+                if (volume >= 0f) reapplyVolume()
+            }
+
+            private fun reapplyVolume() {
+                player.submit {
+                    requestedVolume?.let { if (player.audio().volume() != it) player.audio().setVolume(it) }
+                }
+            }
+        })
         syncAudioFilter(player, pitch, enabled = false)
     }
 
@@ -105,7 +122,61 @@ private class DesktopAudioEngine(
     override fun setPause(paused: Boolean) { player.controls().setPause(paused) }
     override fun seek(positionMs: Long) { player.controls().setTime(positionMs) }
     override fun stop() { player.controls().stop() }
-    override fun setVolume(volume: Int) { player.audio().setVolume(volume) }
+    override fun setVolume(volume: Int) {
+        val bounded = volume.coerceIn(0, 150)
+        requestedVolume = bounded
+        player.audio().setVolume(bounded)
+    }
+
+    override fun playedAudio(): PlayedAudio? = runCatching {
+        val selectedId = player.audio().track()
+        if (selectedId < 0) null else selectedPlayedAudio(player.media().info().audioTracks(), selectedId)
+    }.getOrNull()
+
+    override fun audioOutputs(): AudioOutputState = runCatching {
+        audioOutputSnapshot(nativeAudioOutputDevices(), player.audio().outputDevice())
+    }.getOrElse {
+        AudioOutputState(error = "VLC could not read audio devices. Start playback, then refresh.")
+    }
+
+    private fun nativeAudioOutputDevices(): List<AudioOutputDevice> {
+        if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            return player.audio().outputDevices().map { AudioOutputDevice(it.deviceId, it.longName.orEmpty()) }
+        }
+        // DirectSound's active list has no hotplug updates. Re-query its config without changing the output module.
+        val head = LibVlc.libvlc_audio_output_device_list_get(factory.libVlcInstance.get(), "directx") ?: return emptyList()
+        return try {
+            buildList {
+                var device: uk.co.caprica.vlcj.binding.internal.libvlc_audio_output_device_t? = head
+                while (device != null) {
+                    add(AudioOutputDevice(
+                        NativeString.copyNativeString(device.psz_device),
+                        NativeString.copyNativeString(device.psz_description).orEmpty(),
+                    ))
+                    device = device.p_next
+                }
+            }
+        } finally {
+            LibVlc.libvlc_audio_output_device_list_release(head.pointer)
+        }
+    }
+
+    override val currentAudioOutput: AudioOutputDevice get() = audioOutputs().current
+
+    override fun selectAudioOutputDevice(deviceId: String?): Boolean {
+        val id = deviceId?.takeIf { it.isNotEmpty() }
+        if (audioOutputs().devices.none { it.id == id }) return false
+        return runCatching {
+            // A null module moves the existing output; changing modules would lose DirectSound stream volume.
+            player.audio().setOutputDevice(null, id ?: "")
+            // ponytail: wait up to 500 ms for VLC's queued device report; refresh exposes slower backend changes.
+            repeat(20) {
+                if (player.audio().outputDevice()?.takeIf { it.isNotEmpty() } == id) return@runCatching true
+                Thread.sleep(25)
+            }
+            player.audio().outputDevice()?.takeIf { it.isNotEmpty() } == id
+        }.getOrDefault(false)
+    }
 
     override fun setEqualizer(enabled: Boolean, preamp: Float, bands: List<Float>) {
         lastEqEnabled = enabled
@@ -145,9 +216,18 @@ private class DesktopAudioEngine(
             "start-paused".takeIf { startPaused },
             ":http-reconnect".takeIf { url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true) },
         )
-        val loaded = player.media().play(url, *options.toTypedArray())
-        if (loaded) syncAudioFilter(player, pitch, lastEqEnabled)
-        return loaded
+        val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+        val device = if (windows) player.audio().outputDevice() else null
+        if (!player.media().prepare(url, *options.toTypedArray())) return false
+        if (windows) {
+            // VLCJ prepare stops its subitem player and destroys the aout, including any preloaded stream volume.
+            if (!player.audio().setOutput("directsound")) return false
+            device?.let { selectAudioOutputDevice(it) }
+        }
+        requestedVolume?.let { player.audio().setVolume(it) }
+        syncAudioFilter(player, pitch, lastEqEnabled)
+        player.controls().play()
+        return true
     }
 
     override val time: Long get() = player.status().time()
@@ -160,6 +240,36 @@ private class DesktopAudioEngine(
             factory.release()
         }
     }
+}
+
+internal fun selectedPlayedAudio(tracks: List<AudioTrackInfo>, selectedId: Int): PlayedAudio? {
+    if (selectedId < 0) return null
+    val track = tracks.firstOrNull { it.id() == selectedId } ?: return null
+    return PlayedAudio(
+        // ponytail: VLC 3 exposes no encoded bit depth here; leave unknown until a trustworthy parser exists.
+        bitDepth = null,
+        sampleRateHz = track.rate().takeIf { it > 0 },
+        bitrateKbps = track.bitRate().takeIf { it > 0 }?.div(1000)?.takeIf { it > 0 },
+        mimeType = track.codecName()?.trim()?.takeIf { it.isNotEmpty() },
+        channels = track.channels().takeIf { it > 0 },
+    )
+}
+
+/** Normalizes VLC's empty default ID without inventing device availability or a hardware name. */
+internal fun audioOutputSnapshot(devices: List<AudioOutputDevice>, currentId: String?): AudioOutputState {
+    val available = devices.map {
+        val id = it.id?.takeIf { value -> value.isNotEmpty() }
+        if (id == null) AudioOutputDevice.DEFAULT else it.copy(name = it.name.ifBlank { id })
+    }.distinctBy { it.id }
+    val id = currentId?.takeIf { it.isNotEmpty() }
+    val current = if (id == null) AudioOutputDevice.DEFAULT else {
+        available.firstOrNull { it.id == id } ?: AudioOutputDevice(id, "Current output (device name unavailable)")
+    }
+    return AudioOutputState(
+        devices = available.sortedBy { it.id != null },
+        current = current,
+        error = if (available.isEmpty()) "VLC reports no selectable devices. Start playback, then refresh, or use your system sound settings." else null,
+    )
 }
 
 internal fun syncAudioFilter(player: MediaPlayer, pitch: Int, enabled: Boolean = false) {
