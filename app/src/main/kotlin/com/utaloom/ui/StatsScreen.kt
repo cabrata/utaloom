@@ -36,6 +36,9 @@ fun StatsScreen() {
     VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item { SectionTitle("Listening statistics") }
         item {
+            FilledTonalButton({ Nav.go(Screen.Encore) }, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).encoreControl()) { Text("Encore · your recorded years") }
+        }
+        item {
             FlowRow(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column { Text(hours(stats.totalMs), style = MaterialTheme.typography.headlineMedium); Text("Actual listening time") }
                 Column { Text("${stats.plays}", style = MaterialTheme.typography.headlineMedium); Text("Recorded plays") }
@@ -47,7 +50,7 @@ fun StatsScreen() {
             FlowRow(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(byTime, { byTime = true }, { Text("Listening time") })
                 FilterChip(!byTime, { byTime = false }, { Text("Play count") })
-                TextButton({ confirmClear = true }, enabled = stats.songs.isNotEmpty() || library.listeningByDay.isNotEmpty()) { Text("Clear listening history") }
+                TextButton({ confirmClear = true }, enabled = stats.songs.isNotEmpty() || library.listeningByDay.isNotEmpty() || library.listeningDays.isNotEmpty()) { Text("Clear listening history") }
             }
         }
         item { SectionTitle("Top songs • all time") }
