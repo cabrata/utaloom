@@ -10,7 +10,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 
 class PlayerQueueSelectionTest {
@@ -20,11 +19,12 @@ class PlayerQueueSelectionTest {
         val oldLibrary = Stores.library.value
         val oldHooks = Player.hooks
         val oldRemoteControlled = Player.remoteControlled
-        val media = Files.createTempFile("utaloom-queue-selection", ".audio").toFile()
+        val media = com.utaloom.data.Paths.downloads.resolve("queueselect.m4a").apply { writeBytes(byteArrayOf(1)) }
+        val secondMedia = com.utaloom.data.Paths.downloads.resolve("queueselec2.m4a").apply { writeBytes(byteArrayOf(1)) }
         val engine = RecordingAudioEngine()
         val songs = listOf(
-            Song("queue-select-1", "First", listOf("Artist")),
-            Song("queue-select-2", "Second", listOf("Artist")),
+            Song("queueselect", "First", listOf("Artist")),
+            Song("queueselec2", "Second", listOf("Artist")),
         )
 
         try {
@@ -33,7 +33,7 @@ class PlayerQueueSelectionTest {
             Player.release()
             Player.stop(fromRemote = true)
             Player::class.java.getDeclaredField("mp").apply { isAccessible = true }.set(null, engine)
-            songs.forEach { Library.setDownloaded(it.id, media.absolutePath, it) }
+            songs.zip(listOf(media, secondMedia)).forEach { (song, file) -> Library.setDownloaded(song.id, file.absolutePath, song) }
             Player.playQueue(songs, play = false)
             withTimeout(2_000) { while (engine.loads.isEmpty()) delay(10) }
 
@@ -55,10 +55,11 @@ class PlayerQueueSelectionTest {
 
             Player.remoteControlled = false
             assertTrue(Player.selectQueueIndex(1))
-            withTimeout(2_000) { while (engine.loads.none { it.url == media.absolutePath && !it.startPaused }) delay(10) }
+            withTimeout(2_000) { while (engine.loads.none { it.url == secondMedia.absolutePath && !it.startPaused }) delay(10) }
             assertEquals(songs[1], Player.state.value.current)
             assertEquals(listOf(songs[1].id), selected)
-            assertEquals(songs[1].id, Stores.queue.value.songs[Stores.queue.value.index].id)
+            // Host/guest queue changes must not overwrite the last solo queue.
+            assertEquals(songs[0].id, Stores.queue.value.songs[Stores.queue.value.index].id)
 
             val radioJobField = Player::class.java.getDeclaredField("radioJob").apply { isAccessible = true }
             val radioEndpointField = Player::class.java.getDeclaredField("radioEndpoint").apply { isAccessible = true }
@@ -78,6 +79,7 @@ class PlayerQueueSelectionTest {
             Player.hooks = oldHooks
             Player.remoteControlled = oldRemoteControlled
             media.delete()
+            secondMedia.delete()
         }
     }
 

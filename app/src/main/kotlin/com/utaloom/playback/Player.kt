@@ -29,12 +29,33 @@ import kotlin.math.pow
 
 enum class RepeatMode { OFF, ALL, ONE }
 
+internal fun nextPreparedIndex(state: PlayerState): Int? = when {
+    state.repeat == RepeatMode.ONE || state.current == null -> null
+    state.index < state.queue.lastIndex -> state.index + 1
+    state.repeat == RepeatMode.ALL && state.queue.size > 1 -> 0
+    else -> null
+}
+
+internal fun transitionVolume(volume: Int, muted: Boolean, gain: Double, fraction: Double): Int =
+    if (muted) 0 else (volume.coerceIn(0, 100) * gain.coerceIn(0.0, 1.0) * fraction.coerceIn(0.0, 1.0)).toInt()
+
+internal fun persistedQueueSnapshot(state: PlayerState, recommendations: Set<String> = emptySet()): PersistedQueue {
+    val indexed = state.queue.withIndex().filter { it.value.id !in recommendations || it.index == state.index }
+    val current = indexed.indexOfFirst { it.index == state.index }.coerceAtLeast(0)
+    val start = (current - 250).coerceAtLeast(0)
+    val saved = indexed.drop(start).take(500)
+    val index = saved.indexOfFirst { it.index == state.index }.coerceAtLeast(0)
+    return PersistedQueue(saved.map { it.value }, index, state.positionMs.coerceAtLeast(0), state.queueTitle)
+}
+
 data class PlayerState(
     val queue: List<Song> = emptyList(),
     val index: Int = -1,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val positionMs: Long = 0,
+    val positionSampledAtNanos: Long = 0,
+    val positionRevision: Long = 0,
     val durationMs: Long = 0,
     val volume: Int = 80,
     val muted: Boolean = false,
@@ -47,6 +68,8 @@ data class PlayerState(
     val pitch: Int = 0,
     /** Add-on label (name and format) when the current track streams from an add-on. */
     val addonSource: String? = null,
+    val audioQuality: AudioQualityInfo? = null,
+    val audioOutput: AudioOutputDevice = AudioOutputDevice.DEFAULT,
 ) {
     val current: Song? get() = queue.getOrNull(index)
     val hasNext get() = index < queue.lastIndex || repeat == RepeatMode.ALL
@@ -93,10 +116,27 @@ object Player {
     @Volatile private var loadedId: String? = null
     private var radioEndpoint: WatchEndpoint? = null
     private var radioContinuation: String? = null
-    data class PreparedTrack(val song: Song, val engine: AudioEngine, val gen: Long)
+    private var radioSeed: Song? = null
+    private var radioOffered = emptyList<Song>()
+    private var radioSkipped = emptySet<String>()
+    private var radioFirstBatch = true
+    private data class ResolvedMedia(val url: String, val headers: Map<String, String>, val gain: Double = 1.0, val addon: MusicAddons.Stream? = null, val client: String? = null, val quality: AudioQualityInfo? = null)
+    private data class PreparedTrack(val song: Song, val index: Int, val engine: AudioEngine, val gen: Long, val media: ResolvedMedia) {
+        @Volatile var ready = false
+        @Volatile var failed = false
+        var listener: AudioEngine.Listener? = null
+    }
     @Volatile private var prepared: PreparedTrack? = null
     @Volatile private var fading: AudioEngine? = null
     @Volatile private var crossfading = false
+    @Volatile private var fadeProgress = 1.0
+    private var fadingGain = 1.0
+    private var prepareJob: Job? = null
+    private var prepareAttempt: Pair<Long, Int>? = null
+    private var transitionJob: Job? = null
+    private var silenceJob: Job? = null
+    @Volatile private var silenceRanges: List<SilenceRange> = emptyList()
+    private val silenceCache = java.util.concurrent.ConcurrentHashMap<String, List<SilenceRange>>()
     private var audioJob: Job? = null
     private var backendPitch = 0
     private var listeningSong: Song? = null
@@ -158,6 +198,10 @@ object Player {
         originalOrder = null
         radioEndpoint = radio
         radioContinuation = null
+        radioSeed = songs.getOrNull(startIndex.coerceIn(songs.indices)).takeIf { radio?.videoId != null }
+        radioOffered = songs
+        radioSkipped = emptySet()
+        radioFirstBatch = true
         _state.update { it.copy(queue = songs, index = startIndex.coerceIn(songs.indices), queueTitle = title, shuffle = false) }
         load(play = play, notify = !fromRemote, startAt = startAt)
         if (shuffle && !fromRemote) toggleShuffle()
@@ -166,22 +210,26 @@ object Player {
     /** Play a single song and fill the queue with a YouTube Music radio for it. */
     fun playRadio(song: Song) {
         if (remoteControlled) return
-        playQueue(listOf(song), 0, title = "Radio: ${song.title}", radio = WatchEndpoint(videoId = song.id))
+        playQueue(listOf(song), 0, title = "Radio: ${song.title}", radio = WatchEndpoint(videoId = song.id).takeUnless { Stores.settings.value.offlineMode })
         radioJob = scope.launch { extendRadio() }
     }
 
     @Synchronized fun startRadio(endpoint: WatchEndpoint, title: String?) {
         if (remoteControlled) return
+        if (Stores.settings.value.offlineMode) {
+            _state.update { it.copy(error = "Radio needs a connection. Turn off offline mode in Settings > Downloads.") }
+            return
+        }
         removeSmartShuffleRecommendations()
         radioJob?.cancel()
         val gen = generation.get()
         radioJob = scope.launch {
             YouTube.next(endpoint).onSuccess { r ->
                 currentCoroutineContext().ensureActive()
-                val songs = r.items.map { it.toSong() }
-                kotlinx.coroutines.withContext(Dispatchers.Main) {
-                    if (remoteControlled || gen != generation.get()) return@withContext
-                    playQueue(songs, r.currentIndex ?: 0, title ?: r.title, radio = r.endpoint)
+                val (songs, index) = filterRadioQueue(r.items.map { it.toSong() }, r.currentIndex, Stores.settings.value.hideExplicit)
+                synchronized(Player) {
+                    if (remoteControlled || gen != generation.get() || songs.isEmpty()) return@synchronized
+                    playQueue(songs, index, title ?: r.title, radio = r.endpoint)
                     radioContinuation = r.continuation
                 }
             }.onFailure { e ->
@@ -192,20 +240,30 @@ object Player {
     }
 
     private suspend fun extendRadio() {
-        if (remoteControlled) return
+        if (remoteControlled || Stores.settings.value.offlineMode || !Stores.settings.value.autoRadio) return
         val ep = radioEndpoint ?: return
         val gen = generation.get()
         YouTube.next(ep, radioContinuation).onSuccess { r ->
             currentCoroutineContext().ensureActive()
             if (remoteControlled || gen != generation.get()) return@onSuccess
-            radioContinuation = r.continuation
-            val have = _state.value.queue.map { it.id }.toSet()
-            val add = r.items.map { it.toSong() }.filter { it.id !in have }
-            if (add.isNotEmpty()) {
-                _state.update { it.copy(queue = it.queue + add) }
-                notifyQueue()
+            synchronized(Player) {
+                if (remoteControlled || gen != generation.get()) return@synchronized
+                radioContinuation = r.continuation
+                val live = _state.value
+                val seed = radioSeed
+                val candidates = r.items.map { it.toSong() }
+                val add = if (seed != null) rankLibrarySongRadio(seed, candidates, Stores.library.value,
+                    existing = live.queue + radioOffered, skippedIds = radioSkipped, hideExplicit = Stores.settings.value.hideExplicit,
+                    initial = radioFirstBatch, previous = live.queue.lastOrNull() ?: seed)
+                else candidates.filter { song -> live.queue.none { it.id == song.id } && (!Stores.settings.value.hideExplicit || !song.explicit) }.distinctBy { it.id }
+                radioFirstBatch = false
+                if (add.isNotEmpty()) {
+                    radioOffered = (radioOffered + add).takeLast(500)
+                    _state.update { it.copy(queue = it.queue + add) }
+                    notifyQueue()
+                }
+                if (r.continuation == null) radioEndpoint = null
             }
-            if (r.continuation == null) radioEndpoint = null
         }
     }
 
@@ -314,7 +372,7 @@ object Player {
     // ponytail: one bounded radio batch per finite queue, paginate only if continuous discovery is needed.
     private fun startSmartShuffle() {
         val s = _state.value
-        if (remoteControlled || !Stores.settings.value.smartShuffle || !s.shuffle || radioEndpoint != null ||
+        if (remoteControlled || Stores.settings.value.offlineMode || !Stores.settings.value.smartShuffle || !s.shuffle || radioEndpoint != null ||
             smartShuffleJob?.isActive == true || s.queue.any { it.id in smartShuffleIds }
         ) return
         val seed = s.current ?: return
@@ -331,10 +389,9 @@ object Player {
                     if (revision != smartShuffleRevision || remoteControlled || !live.shuffle ||
                         !Stores.settings.value.smartShuffle || live.current == null || radioEndpoint != null
                     ) return@synchronized
-                    val have = live.queue.map { it.id }.toSet()
-                    val additions = result.items.map { it.toSong() }
-                        .filter { it.id !in have && (!Stores.settings.value.hideExplicit || !it.explicit) }
-                        .distinctBy { it.id }.take(count)
+                    val additions = rankLibrarySongRadio(seed, result.items.map { it.toSong() }, Stores.library.value,
+                        existing = live.queue, skippedIds = radioSkipped, hideExplicit = Stores.settings.value.hideExplicit,
+                        initial = true, previous = live.current ?: seed).take(count)
                     if (additions.isEmpty()) return@synchronized
                     val queue = live.queue.take(live.index + 1).toMutableList()
                     val recommendations = additions.iterator()
@@ -388,6 +445,8 @@ object Player {
         if (remoteControlled && !fromRemote) return
         val p = mp ?: return
         playWhenReady = false
+        cancelTransitions()
+        applyVolume()
         val gen = generation.get()
         p.submit { if (gen == generation.get() && p === mp) p.setPause(true) }
         _state.update { it.copy(isPlaying = false) }
@@ -398,7 +457,8 @@ object Player {
         if (remoteControlled && !fromRemote) return
         val p = mp ?: return
         val target = ms.coerceAtLeast(0)
-        _state.update { it.copy(positionMs = target) }
+        if (crossfading) { cancelTransitions(); applyVolume() }
+        _state.update { it.copy(positionMs = target, positionSampledAtNanos = System.nanoTime(), positionRevision = it.positionRevision + 1) }
         if (loadedId != _state.value.current?.id || !p.isSeekable) pendingSeek = target
         else {
             val gen = generation.get()
@@ -410,6 +470,7 @@ object Player {
     @Synchronized fun next(auto: Boolean = false) {
         if (remoteControlled) return
         val s = _state.value
+        if (!auto && radioSeed != null && s.positionMs < 30_000) s.current?.let { radioSkipped = (radioSkipped + it.id).toList().takeLast(100).toSet() }
         when {
             auto && s.repeat == RepeatMode.ONE -> { seekTo(0, fromRemote = true); play(fromRemote = true); return }
             s.index < s.queue.lastIndex -> _state.update { it.copy(index = it.index + 1) }
@@ -460,7 +521,7 @@ object Player {
         val gen = generation.get()
         mp?.let { p -> p.submit { if (gen == generation.get() && p === mp) p.stop() } }
         loadedId = null
-        _state.update { PlayerState(volume = it.volume, speed = it.speed, pitch = it.pitch) }
+        _state.update { PlayerState(volume = it.volume, speed = it.speed, pitch = it.pitch, audioOutput = it.audioOutput) }
         persist()
     }
 
@@ -483,7 +544,7 @@ object Player {
         require(speed.isFinite() && speed in 0.5f..2f) { "Speed must be between 0.5x and 2x" }
         if (remoteControlled || hooks != null) return
         Stores.settings.update { it.copy(playbackSpeed = speed) }
-        _state.update { it.copy(speed = speed) }
+        _state.update { it.copy(speed = speed, positionRevision = it.positionRevision + 1) }
         updateAudioEffects()
     }
 
@@ -513,8 +574,12 @@ object Player {
     private fun applyVolume() {
         val p = mp ?: return
         val s = _state.value
-        val v = if (s.muted) 0 else (s.volume * gain).toInt().coerceIn(0, 150)
-        p.submit { p.setVolume(v) }
+        val v = transitionVolume(s.volume, s.muted, gain, fadeProgress)
+        p.submit { if (p === mp) p.setVolume(v) }
+        fading?.let { old ->
+            val oldVolume = transitionVolume(s.volume, s.muted, fadingGain, 1.0 - fadeProgress)
+            old.submit { if (old === fading) old.setVolume(oldVolume) }
+        }
     }
 
     fun setSleepTimer(minutes: Int?) {
@@ -528,6 +593,31 @@ object Player {
             delay(minutes * 60_000L)
             pause()
             _state.update { it.copy(sleepTimerEndsAt = null) }
+        }
+    }
+
+    suspend fun audioOutputs(): AudioOutputState = kotlinx.coroutines.withTimeout(5_000) {
+        val engine = mp ?: return@withTimeout AudioOutputState(error = "Audio playback is unavailable.")
+        kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            engine.submit {
+                val outputs = runCatching { engine.audioOutputs() }.getOrElse { AudioOutputState(error = "Could not read audio devices.") }
+                if (engine === mp) _state.update { it.copy(audioOutput = outputs.current) }
+                if (continuation.isActive) continuation.resumeWith(Result.success(outputs))
+            }
+        }
+    }
+
+    suspend fun selectAudioOutputDevice(id: String?): Boolean = kotlinx.coroutines.withTimeout(5_000) {
+        val engine = mp ?: return@withTimeout false
+        kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            engine.submit {
+                val selected = continuation.isActive && engine === mp && runCatching { engine.selectAudioOutputDevice(id) }.getOrDefault(false)
+                if (selected) {
+                    _state.update { it.copy(audioOutput = engine.currentAudioOutput) }
+                    listOfNotNull(prepared?.engine, fading).forEach { other -> other.submit { other.selectAudioOutputDevice(id) } }
+                }
+                if (continuation.isActive) continuation.resumeWith(Result.success(selected))
+            }
         }
     }
 
@@ -552,7 +642,8 @@ object Player {
         loadingId = song.id
         readyFor = null
         pendingSeek = startAt.takeIf { it > 0 }
-        _state.update { it.copy(isPlaying = false, isBuffering = true, positionMs = startAt, durationMs = (song.duration ?: 0) * 1000L, error = null) }
+        _state.update { it.copy(isPlaying = false, isBuffering = true, positionMs = startAt, positionSampledAtNanos = System.nanoTime(), positionRevision = it.positionRevision + 1, durationMs = (song.duration ?: 0) * 1000L, error = null, addonSource = null, audioQuality = null) }
+        p.submit { if (currentLoad(p, song.id, gen)) p.stop() }
         if (countHistory) Library.addHistory(song)
         if (notify && !remoteControlled) _state.value.let { hooks?.onTrackChanged(song, it.queue, it.index) }
         persist()
@@ -562,40 +653,36 @@ object Player {
     private fun currentLoad(p: AudioEngine, songId: String, gen: Long): Boolean =
         p === mp && gen == generation.get() && _state.value.current?.id == songId
 
-    private suspend fun startMedia(p: AudioEngine, song: Song, gen: Long) {
-        val local = Stores.library.value.downloaded[song.id]?.let(::File)?.takeIf { it.exists() }
-        val addon = if (local == null) runCatching {
-            MusicAddons.resolve(song.id, Stores.settings.value.musicAddons, song.title, song.artists, song.duration)
-        }.getOrElse { if (it is CancellationException) throw it; null } else null
+    private suspend fun resolveMedia(song: Song): ResolvedMedia {
+        val local = Downloads.downloadedFile(song.id)
+        if (local != null) return ResolvedMedia(local.absolutePath, emptyMap(), quality = audioQualityOf(source = "Downloaded file", reported = PlayedAudio()))
+        check(!Stores.settings.value.offlineMode) { "This song is not downloaded. Turn off offline mode to stream it." }
+        val preference = Stores.settings.value.audioQuality
+        val addon = if (preference in setOf("AUTO", "LOSSLESS")) MusicAddons.resolve(song.id, Stores.settings.value.musicAddons, song.title, song.artists, song.duration) else null
         currentCoroutineContext().ensureActive()
-        if (!currentLoad(p, song.id, gen)) return
-        _state.update { it.copy(addonSource = addon?.label) }
-        val (mrl, headers) = if (local != null) {
-            gain = 1.0
-            local.absolutePath to emptyMap()
-        } else if (addon != null) {
-            gain = 1.0
-            lastClient = null
-            addon.url to emptyMap()
-        } else {
-            val quality = runCatching { AudioQuality.valueOf(Stores.settings.value.audioQuality) }.getOrDefault(AudioQuality.AUTO)
-            val stream = runCatching { StreamResolver.resolve(song.id, quality, allowBoundedRange = false) }.getOrElse { e ->
-                if (e is CancellationException) throw e
-                currentCoroutineContext().ensureActive()
-                if (!currentLoad(p, song.id, gen)) return
-                _state.update { it.copy(isBuffering = false, error = "Can't play \"${song.title}\": ${e.message}") }
-                delay(1500)
-                if (currentLoad(p, song.id, gen)) next(auto = true)
-                return
-            }
-            currentCoroutineContext().ensureActive()
+        check(!Stores.settings.value.offlineMode) { "Offline mode is enabled." }
+        if (addon != null) return ResolvedMedia(addon.url, emptyMap(), addon = addon, quality = audioQualityOf(addonStream = addon))
+        val quality = if (preference == "LOSSLESS") AudioQuality.HIGH else runCatching { AudioQuality.valueOf(preference) }.getOrDefault(AudioQuality.AUTO)
+        val stream = StreamResolver.resolve(song.id, quality, allowBoundedRange = false)
+        val volumeGain = if (Stores.settings.value.normalizeVolume) stream.loudnessDb?.let { 10.0.pow(-it / 20.0).coerceAtMost(1.0) } ?: 1.0 else 1.0
+        return ResolvedMedia(stream.audioUrl, stream.headers, volumeGain, client = stream.clientName,
+            quality = audioQualityOf(reported = PlayedAudio(sampleRateHz = stream.sampleRate, bitrateKbps = stream.bitrate?.div(1000), mimeType = stream.codecs ?: stream.mimeType)))
+    }
+
+    private suspend fun startMedia(p: AudioEngine, song: Song, gen: Long) {
+        val media = try { resolveMedia(song) } catch (e: CancellationException) { throw e } catch (_: Exception) {
             if (!currentLoad(p, song.id, gen)) return
-            gain = if (Stores.settings.value.normalizeVolume) stream.loudnessDb?.let { 10.0.pow(-it / 20.0).coerceAtMost(1.0) } ?: 1.0 else 1.0
-            lastClient = stream.clientName
-            stream.audioUrl to stream.headers
+            _state.update { it.copy(isBuffering = false, isPlaying = false, addonSource = null,
+                error = if (Stores.settings.value.offlineMode) "\"${song.title}\" is not downloaded. Turn off offline mode to stream it." else "Can't play \"${song.title}\". Check your connection or try another source.") }
+            delay(1500)
+            if (currentLoad(p, song.id, gen) && !Stores.settings.value.offlineMode && Stores.settings.value.autoSkipOnError) next(auto = true)
+            return
         }
         currentCoroutineContext().ensureActive()
         if (!currentLoad(p, song.id, gen)) return
+        gain = media.gain
+        lastClient = media.client
+        _state.update { it.copy(addonSource = media.addon?.label, audioQuality = media.quality) }
         p.submit {
             synchronized(Player) {
                 if (!currentLoad(p, song.id, gen)) return@submit
@@ -606,12 +693,13 @@ object Player {
                 loadedId = song.id
                 loadedGeneration = gen
                 // start-paused avoids a burst of audio while a guest waits for the host's play message.
-                val accepted = p.load(mrl, headers, startPaused = !playWhenReady)
+                val accepted = p.load(media.url, media.headers, startPaused = !playWhenReady)
                 if (!accepted && currentLoad(p, song.id, gen)) onError(gen)
                 if (currentLoad(p, song.id, gen)) {
+                    _state.value.audioOutput.id?.let { p.selectAudioOutputDevice(it) }
                     applyVolume()
                     updateAudioEffects()
-                    analyzeSilence(mrl, headers, song, gen)
+                    analyzeSilence(media.url, media.headers, song, gen)
                 }
             }
         }
@@ -624,13 +712,15 @@ object Player {
     @Synchronized private fun onError(gen: Long) {
         if (gen != generation.get()) return
         val song = _state.value.current ?: return
+        cancelTransitions()
+        applyVolume()
         if (_state.value.addonSource != null) MusicAddons.markFailed(song.id)
         lastClient?.let { StreamResolver.markFailed(song.id, it) }
         if (!retried) {
             retried = true
             val resume = _state.value.positionMs
             retryJob = scope.launch {
-                StreamResolver.refreshAfterRejection()
+                if (!Stores.settings.value.offlineMode) runCatching { StreamResolver.refreshAfterRejection() }
                 currentCoroutineContext().ensureActive()
                 if (gen != generation.get()) return@launch
                 pendingSeek = resume
@@ -638,7 +728,7 @@ object Player {
             }
         } else {
             _state.update { it.copy(isBuffering = false, error = "Playback failed for \"${song.title}\"") }
-            retryJob = scope.launch { delay(1500); if (gen == generation.get()) next(auto = true) }
+            retryJob = scope.launch { delay(1500); if (gen == generation.get() && Stores.settings.value.autoSkipOnError) next(auto = true) }
         }
     }
 
@@ -663,10 +753,20 @@ object Player {
         override fun playing() {
             if (!active()) return
             val seek = pendingSeek
-            _state.update { it.copy(isPlaying = playWhenReady, isBuffering = false) }
+            _state.update { it.copy(isPlaying = playWhenReady, isBuffering = false, positionSampledAtNanos = System.nanoTime()) }
             ready()
             applyVolume()
             updateAudioEffects()
+            p.submit {
+                if (active()) {
+                    val played = runCatching { p.playedAudio() }.getOrNull()
+                    val old = _state.value.audioQuality
+                    if (played != null) _state.update { state -> if (active()) state.copy(audioQuality = audioQualityOf(
+                        reported = old?.reported, played = played, source = old?.source ?: "Audio file")?.let { info ->
+                            info.copy(reportedQuality = old?.reportedQuality, reportedAtmos = old?.reportedAtmos == true, manifestMimeType = old?.manifestMimeType)
+                        }, audioOutput = p.currentAudioOutput) else state }
+                }
+            }
             if (playWhenReady) {
                 synchronized(Player) { beginListening(_state.value.current) }
                 if (!remoteControlled) hooks?.onPlaying(seek ?: p.time)
@@ -690,7 +790,7 @@ object Player {
             if (percent >= 100f) ready()
         }
         override fun timeChanged(timeMs: Long) {
-            if (active()) _state.update { it.copy(positionMs = timeMs) }
+            if (active()) _state.update { it.copy(positionMs = timeMs, positionSampledAtNanos = System.nanoTime()) }
         }
         override fun lengthChanged(lengthMs: Long) {
             if (active() && lengthMs > 0) _state.update { it.copy(durationMs = lengthMs) }
@@ -709,9 +809,9 @@ object Player {
     // region persistence
 
     private fun persist() {
-        val s = _state.value
-        val songs = s.queue.filter { it.id !in smartShuffleIds || it.id == s.current?.id }.take(500)
-        Stores.queue.update { PersistedQueue(songs, songs.indexOfFirst { it.id == s.current?.id }.coerceAtLeast(0), s.positionMs, s.queueTitle) }
+        if (remoteControlled || hooks != null) return
+        if (!Stores.settings.value.persistentQueue) { Stores.queue.update { PersistedQueue() }; return }
+        Stores.queue.update { persistedQueueSnapshot(_state.value, smartShuffleIds) }
     }
 
     private suspend fun positionPersistLoop() {
@@ -762,10 +862,26 @@ object Player {
     private suspend fun audioLoop() {
         var previousEffects: Triple<Boolean, Float, List<Float>>? = null
         var previousSpeed = Float.NaN
+        var wasOffline = Stores.settings.value.offlineMode
         while (scope.isActive && mp != null) {
             delay(100)
+            if (!currentCoroutineContext().isActive) return
             accountListening()
             val settings = Stores.settings.value
+            if (settings.offlineMode != wasOffline) {
+                wasOffline = settings.offlineMode
+                YouTube.offlineMode = settings.offlineMode
+                if (settings.offlineMode) synchronized(Player) {
+                    cancelTransitions()
+                    val current = _state.value.current
+                    if (current != null && Downloads.downloadedFile(current.id) == null) {
+                        cancelLoading()
+                        playWhenReady = false
+                        mp?.let { engine -> engine.submit { engine.stop() } }
+                        _state.update { it.copy(isPlaying = false, isBuffering = false, addonSource = null, error = "Offline mode enabled. Select a downloaded song to continue.") }
+                    }
+                }
+            }
             val room = remoteControlled || hooks != null
             val speed = if (room) 1f else validSpeed(settings.playbackSpeed)
             val effects = Triple(settings.equalizerEnabled, settings.equalizerPreamp, settings.equalizerBands)
@@ -781,11 +897,13 @@ object Player {
 
     private suspend fun rebuildAudio(pitch: Int) {
         val old = mp ?: return
+        val output = _state.value.audioOutput.id
         val replacement = runCatching { createAudioEngine(pitch) }.getOrElse {
             _state.update { s -> s.copy(error = "Couldn't change pitch. Current audio was kept.") }
             Stores.settings.update { it.copy(playbackPitch = backendPitch) }
             return
         }
+        if (output != null) replacement.submit { replacement.selectAudioOutputDevice(output) }
         val swapped = synchronized(Player) {
             val desired = if (remoteControlled || hooks != null) 0 else Stores.settings.value.playbackPitch.coerceIn(-12, 12)
             if (old !== mp || pitch != desired) false else {
@@ -810,39 +928,164 @@ object Player {
         }
     }
 
+    private fun releaseLater(engine: AudioEngine?) {
+        if (engine != null) scope.launch(Dispatchers.IO) { runCatching { engine.release() } }
+    }
+
     private fun cancelTransitions() {
-        prepared?.engine?.release()
+        prepareJob?.cancel(); prepareJob = null; prepareAttempt = null
+        transitionJob?.cancel(); transitionJob = null
+        silenceJob?.cancel(); silenceJob = null; silenceRanges = emptyList()
+        val next = prepared
         prepared = null
-        fading?.release()
+        releaseLater(next?.engine)
+        val old = fading
         fading = null
+        releaseLater(old)
         crossfading = false
+        fadeProgress = 1.0
     }
 
     private fun analyzeSilence(mrl: String, headers: Map<String, String>, song: Song, gen: Long) {
-        if (!Stores.settings.value.skipSilence) return
-    }
-
-    private fun usePrepared(crossfadeMs: Long): Boolean {
-        return false
-    }
-
-    private fun advanceAudio() {
-        val s = _state.value
-        val settings = Stores.settings.value
-        if (remoteControlled || hooks != null || !s.isPlaying || s.durationMs <= 0) return
-        val remaining = s.durationMs - s.positionMs
-        if (settings.crossfadeSeconds > 0 && remaining in 300..((settings.crossfadeSeconds * 1000L).coerceAtLeast(1000L))) {
-            if (!crossfading && s.hasNext) {
-                crossfading = true
-                scope.launch {
-                    next(auto = true)
-                    crossfading = false
-                }
+        if (!Stores.settings.value.skipSilence || remoteControlled || hooks != null) return
+        // ponytail: cache analysis of downloaded audio only; streaming decode needs a live PCM tap.
+        val file = File(mrl)
+        if (!file.isFile) return
+        val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
+        silenceCache[key]?.let { silenceRanges = it; return }
+        silenceJob?.cancel()
+        silenceJob = scope.launch {
+            val ranges = try { analyze(mrl, headers, (song.duration ?: 0) * 1000L) { range ->
+                if (gen == generation.get()) silenceRanges = silenceRanges + range
+            } } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+            currentCoroutineContext().ensureActive()
+            if (gen == generation.get()) {
+                silenceRanges = ranges
+                if (silenceCache.size >= 50) silenceCache.clear()
+                silenceCache[key] = ranges
             }
         }
     }
 
+    private fun prepareNext() {
+        val s = _state.value
+        val index = nextPreparedIndex(s) ?: return
+        val gen = generation.get()
+        if (prepareAttempt == (gen to index) || prepareJob?.isActive == true || prepared != null) return
+        prepareAttempt = gen to index
+        val song = s.queue[index]
+        prepareJob = scope.launch {
+            var engine: AudioEngine? = null
+            var retained = false
+            try {
+                val media = resolveMedia(song)
+                currentCoroutineContext().ensureActive()
+                engine = createAudioEngine(backendPitch)
+                val next = PreparedTrack(song, index, engine, gen, media)
+                val listener = object : AudioEngine.Listener {
+                    override fun playing() { next.ready = true }
+                    override fun paused() { next.ready = true }
+                    override fun buffering(percent: Float) { if (percent >= 100f) next.ready = true }
+                    override fun error() { next.failed = true }
+                }
+                next.listener = listener
+                val accepted = synchronized(Player) {
+                    if (gen != generation.get() || remoteControlled || hooks != null || _state.value.queue.getOrNull(index)?.id != song.id) false else {
+                        prepared = next
+                        retained = true
+                        true
+                    }
+                }
+                if (!accepted) return@launch
+                next.engine.submit {
+                    if (prepared !== next) return@submit
+                    _state.value.audioOutput.id?.let { next.engine.selectAudioOutputDevice(it) }
+                    next.engine.addListener(listener)
+                    next.engine.setVolume(0)
+                    if (!next.engine.load(media.url, media.headers, startPaused = true)) next.failed = true
+                }
+                updateAudioEffects()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Normal loading remains the fallback when prefetch fails. */ }
+            finally { if (!retained) releaseLater(engine) }
+        }
+    }
+
+    @Synchronized private fun usePrepared(crossfadeMs: Long): Boolean {
+        val next = prepared ?: return false
+        val old = mp ?: return false
+        val s = _state.value
+        if (remoteControlled || hooks != null || !next.ready || next.failed || next.gen != generation.get() ||
+            nextPreparedIndex(s) != next.index || s.queue.getOrNull(next.index)?.id != next.song.id || s.repeat == RepeatMode.ONE) return false
+        finishListening()
+        prepareJob?.cancel(); prepareJob = null
+        silenceJob?.cancel(); silenceRanges = emptyList()
+        prepared = null
+        events?.let { old.removeListener(it) }
+        next.listener?.let { next.engine.removeListener(it) }
+        val gen = generation.incrementAndGet()
+        mp = next.engine
+        loadedId = next.song.id; loadedGeneration = gen
+        loadingId = next.song.id; readyFor = null; pendingSeek = null
+        val oldGain = gain
+        gain = next.media.gain; lastClient = next.media.client
+        playWhenReady = true; retried = false
+        fading = old.takeIf { crossfadeMs > 0 }
+        fadingGain = oldGain
+        fadeProgress = if (crossfadeMs > 0) 0.0 else 1.0
+        crossfading = crossfadeMs > 0
+        _state.update { it.copy(index = next.index, positionMs = 0, positionSampledAtNanos = System.nanoTime(), positionRevision = it.positionRevision + 1, durationMs = (next.song.duration ?: 0) * 1000L,
+            isPlaying = false, isBuffering = true, error = null, addonSource = next.media.addon?.label, audioQuality = next.media.quality) }
+        val listener = Events(next.engine, next.song.id, gen)
+        events = listener
+        next.engine.addListener(listener)
+        Library.addHistory(next.song)
+        next.engine.submit { if (currentLoad(next.engine, next.song.id, gen)) { applyVolume(); next.engine.play() } }
+        updateAudioEffects()
+        analyzeSilence(next.media.url, next.media.headers, next.song, gen)
+        persist()
+        if (crossfadeMs <= 0) releaseLater(old) else transitionJob = scope.launch {
+            val start = System.nanoTime()
+            while (gen == generation.get() && fading === old) {
+                fadeProgress = ((System.nanoTime() - start) / 1_000_000.0 / crossfadeMs).coerceIn(0.0, 1.0)
+                applyVolume()
+                if (fadeProgress >= 1.0) break
+                delay(25)
+            }
+            synchronized(Player) {
+                if (fading === old) { fading = null; crossfading = false; fadeProgress = 1.0; releaseLater(old); applyVolume() }
+            }
+        }
+        return true
+    }
+
+    @Synchronized private fun advanceAudio() {
+        val s = _state.value
+        val settings = Stores.settings.value
+        if (remoteControlled || hooks != null) {
+            if (prepared != null || fading != null) { cancelTransitions(); applyVolume() }
+            return
+        }
+        if (!settings.gaplessPlayback && settings.crossfadeSeconds <= 0 && prepared != null) cancelTransitions()
+        prepared?.let { next ->
+            if (next.gen != generation.get() || nextPreparedIndex(s) != next.index || s.queue.getOrNull(next.index)?.id != next.song.id) {
+                prepared = null
+                releaseLater(next.engine)
+                prepareAttempt = null
+            }
+        }
+        if (!s.isPlaying || s.isBuffering || s.durationMs <= 0) return
+        if (settings.skipSilence) silenceRanges.firstOrNull { s.positionMs in it.startMs until it.endMs }?.let { seekTo(it.endMs) }
+        val remaining = s.durationMs - s.positionMs
+        val fadeMs = settings.crossfadeSeconds.coerceIn(0, 12) * 1000L
+        if ((settings.gaplessPlayback || fadeMs > 0) && remaining in 1..maxOf(15_000L, fadeMs + 5_000)) prepareNext()
+        if (fadeMs > 0 && !crossfading && remaining in 1..fadeMs) {
+            usePrepared(minOf(fadeMs, remaining))
+        }
+    }
+
     private fun restoreQueue() {
+        if (!Stores.settings.value.persistentQueue) { Stores.queue.update { PersistedQueue() }; return }
         val q = Stores.queue.value
         if (q.songs.isEmpty()) return
         _state.update { it.copy(queue = q.songs, index = q.index.coerceIn(q.songs.indices), positionMs = q.positionMs, queueTitle = q.title) }

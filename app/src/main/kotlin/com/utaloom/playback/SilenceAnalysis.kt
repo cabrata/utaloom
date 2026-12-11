@@ -45,6 +45,7 @@ suspend fun analyze(
     url: String,
     headers: Map<String, String> = emptyMap(),
     durationMs: Long = 0L,
+    onRange: (SilenceRange) -> Unit = {},
 ): List<SilenceRange> {
     if (durationMs > MAX_SUPPORTED_DURATION_MS) return emptyList()
 
@@ -73,7 +74,9 @@ suspend fun analyze(
                         if (rawEndMs - rawStartMs > MIN_SILENCE_DURATION_MS) {
                             val paddedStart = rawStartMs + PADDING_MS
                             val paddedEnd = (rawEndMs - PADDING_MS).coerceAtLeast(paddedStart)
-                            ranges.add(SilenceRange(paddedStart, paddedEnd))
+                            val range = SilenceRange(paddedStart, paddedEnd)
+                            ranges.add(range)
+                            onRange(range)
                         }
                         silenceStartFrame = null
                     }
@@ -115,7 +118,9 @@ suspend fun analyze(
                                     if (rawEndMs - rawStartMs > MIN_SILENCE_DURATION_MS) {
                                         val paddedStart = rawStartMs + PADDING_MS
                                         val paddedEnd = (rawEndMs - PADDING_MS).coerceAtLeast(paddedStart)
-                                        ranges.add(SilenceRange(paddedStart, paddedEnd))
+                                        val range = SilenceRange(paddedStart, paddedEnd)
+                                        ranges.add(range)
+                                        onRange(range)
                                     }
                                     silenceStartFrame = null
                                 }

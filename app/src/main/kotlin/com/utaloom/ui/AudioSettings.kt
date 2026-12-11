@@ -140,13 +140,14 @@ fun AudioSettings() {
                     Text(if (settings.crossfadeSeconds > 0) "${settings.crossfadeSeconds}s" else "Off", style = MaterialTheme.typography.labelMedium)
                 }
                 Slider(
-                    value = settings.crossfadeSeconds.toFloat(),
+                    value = settings.crossfadeSeconds.coerceIn(0, 12).toFloat(),
                     onValueChange = { v ->
                         val secs = v.roundToInt().coerceIn(0, 12)
                         Stores.settings.update { it.copy(crossfadeSeconds = secs) }
                     },
                     valueRange = 0f..12f,
                     steps = 11,
+                    enabled = !inRoom,
                 )
             }
 
@@ -154,11 +155,12 @@ fun AudioSettings() {
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Gapless playback", style = MaterialTheme.typography.bodyMedium)
-                    Text("Play continuous tracks without pauses between songs.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Preload the next track to reduce gaps between songs.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(
                     checked = settings.gaplessPlayback,
                     onCheckedChange = { v -> Stores.settings.update { it.copy(gaplessPlayback = v) } },
+                    enabled = !inRoom,
                 )
             }
 
@@ -166,11 +168,12 @@ fun AudioSettings() {
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Skip silence", style = MaterialTheme.typography.bodyMedium)
-                    Text("Skip leading and trailing quiet intervals automatically.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Learn quiet intervals in downloaded audio and skip them on replay. Streaming is not scanned.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(
                     checked = settings.skipSilence,
                     onCheckedChange = { v -> Stores.settings.update { it.copy(skipSilence = v) } },
+                    enabled = !inRoom,
                 )
             }
         }

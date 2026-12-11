@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Native acceptance check. Uses a local WAV so no network or YouTube availability masks player bugs. */
 fun main(args: Array<String>) = runBlocking {
-    val file = Paths.dir.resolve("native-smoke.wav")
+    val file = Paths.downloads.resolve("smoke000001.m4a")
     val rate = 8000f
     AudioInputStream(ByteArrayInputStream(ByteArray(12 * 8000 * 2)), AudioFormat(rate, 16, 1, true, false), 12 * 8000L).use {
         AudioSystem.write(it, AudioFileFormat.Type.WAVE, file)
