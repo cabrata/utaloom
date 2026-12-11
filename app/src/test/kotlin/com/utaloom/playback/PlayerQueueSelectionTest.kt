@@ -15,6 +15,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 class PlayerQueueSelectionTest {
     @Test
     fun selectsOnlyValidLocalQueueIndexesThroughNormalTrackLoading() = runBlocking {
+        val oldSettings = Stores.settings.value
         val oldQueue = Stores.queue.value
         val oldLibrary = Stores.library.value
         val oldHooks = Player.hooks
@@ -28,6 +29,7 @@ class PlayerQueueSelectionTest {
         )
 
         try {
+            Stores.settings.update { it.copy(persistentQueue = true) }
             Player.remoteControlled = false
             Player.hooks = null
             Player.release()
@@ -73,6 +75,7 @@ class PlayerQueueSelectionTest {
             Player.hooks = null
             Player.stop(fromRemote = true)
             Player.release()
+            Stores.settings.update { oldSettings }
             Stores.library.update { oldLibrary }
             Stores.queue.update { oldQueue }
             Stores.flushAll()

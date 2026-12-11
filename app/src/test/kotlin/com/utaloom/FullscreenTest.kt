@@ -32,8 +32,9 @@ class FullscreenTest {
         // ponytail: Windows uses Compose's own fullscreen (as in 1.2.0), which keeps AWT's title bar there.
         val linux = System.getProperty("os.name").lowercase().contains("linux")
         val settings = Stores.settings.value
+        val offline = com.utaloom.innertube.YouTube.offlineMode
         val queue = Stores.queue.value
-        Stores.settings.update { it.copy(minimizeToTray = false, visitorData = "fullscreen-test", lyricsDisabled = it.lyricsProviderOrder.toSet(), dynamicIslandEnabled = false) }
+        Stores.settings.update { it.copy(minimizeToTray = false, persistentQueue = true, offlineMode = false, visitorData = "fullscreen-test", lyricsDisabled = it.lyricsProviderOrder.toSet(), dynamicIslandEnabled = false) }
         Stores.queue.update { PersistedQueue(listOf(Song("screen00001", "Fullscreen test", listOf("Utaloom"))), title = "Fullscreen test") }
         Nav.root(Screen.Settings)
         val app = thread(name = "fullscreen-test-app", isDaemon = true) { runApp(exitProcessOnExit = false) }
@@ -175,6 +176,7 @@ class FullscreenTest {
             window?.let { w -> onEdt { w.dispatchEvent(WindowEvent(w, WindowEvent.WINDOW_CLOSING)) } }
             app.join(5000)
             Stores.settings.update { settings }
+            com.utaloom.innertube.YouTube.offlineMode = offline
             Stores.queue.update { queue }
             Stores.flushAll()
         }

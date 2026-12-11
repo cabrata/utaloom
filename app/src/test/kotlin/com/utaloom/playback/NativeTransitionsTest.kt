@@ -42,7 +42,7 @@ class NativeTransitionsTest {
         }
 
         Player.seekTo(8_200)
-        await("two native engines audibly enabled during crossfade") {
+        await("two native engines playing at partial gain during crossfade") {
             val pair = nativeSnapshot(outgoing, incoming)
             currentEngine() === incoming && field("fading") === outgoing &&
                 pair != null && pair.all { it.playing && it.timeMs > 0 && it.volume in 1 until VOLUME }
