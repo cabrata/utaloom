@@ -164,6 +164,10 @@ object ListenTogether : PlayerHooks {
     // region connection
 
     @Synchronized private fun withConnection(action: () -> Unit) {
+        if (Stores.settings.value.offlineMode) {
+            _state.update { it.copy(message = "Listen Together needs a connection. Turn off offline mode in Settings > Downloads.") }
+            return
+        }
         if (_state.value.connection == Connection.CONNECTED) return action()
         pendingAction = action
         if (_state.value.connection in setOf(Connection.CONNECTING, Connection.RECONNECTING)) return
@@ -171,6 +175,7 @@ object ListenTogether : PlayerHooks {
     }
 
     @Synchronized private fun connect() {
+        if (Stores.settings.value.offlineMode) { resetRoom(); disconnect(); return }
         val url = Stores.settings.value.ltServerUrl.trim()
         if (!url.startsWith("ws://") && !url.startsWith("wss://")) {
             _state.update { it.copy(connection = Connection.ERROR, message = "Invalid server URL") }

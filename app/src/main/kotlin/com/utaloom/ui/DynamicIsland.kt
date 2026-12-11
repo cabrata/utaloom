@@ -299,7 +299,9 @@ private fun CompactIsland(
 ) {
     val song = state.current
     val lyricState = rememberIslandLyrics(song, showLyrics, lyricsProviders)
-    val lyricLine = (lyricState as? IslandLyrics.Ready)?.lyrics?.currentLine(state.positionMs)
+    val library by Stores.library.state.collectAsState()
+    val lyricPosition = (lyricPlayhead(state) + (library.lyricsOffsets[song?.id] ?: 0)).coerceAtLeast(0)
+    val lyricLine = (lyricState as? IslandLyrics.Ready)?.lyrics?.currentLine(lyricPosition)
     val download = downloads.firstOrNull().takeIf { showDownloads }
     val titleText = download?.title ?: song?.title ?: "Utaloom"
     val subtitle = when {
@@ -398,6 +400,8 @@ private fun ExpandedIsland(
 ) {
     val song = state.current
     val lyricState = rememberIslandLyrics(song, settings.dynamicIslandLyrics, settings.lyricsProviders)
+    val library by Stores.library.state.collectAsState()
+    val lyricPosition = (lyricPlayhead(state) + (library.lyricsOffsets[song?.id] ?: 0)).coerceAtLeast(0)
     val subText = when {
         guest -> "${song?.artistText ?: statusText} · Host controls playback"
         song == null || state.error != null -> statusText
@@ -535,7 +539,7 @@ private fun ExpandedIsland(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f)) { IslandLyricsPane(lyricState, song, state.positionMs, accent) }
+                Box(Modifier.weight(1f)) { IslandLyricsPane(lyricState, song, lyricPosition, accent) }
                 if (settings.dynamicIslandQueue) {
                     val upcoming = state.queue.drop(state.index + 1).take(2)
                     if (upcoming.isNotEmpty()) {
@@ -646,14 +650,15 @@ internal fun Lyrics.currentLine(positionMs: Long): String? {
 
 @Composable
 private fun rememberIslandLyrics(song: Song?, enabled: Boolean, providers: List<String> = Stores.settings.value.lyricsProviders): IslandLyrics {
-    val result by produceState<IslandLyrics>(if (enabled && song != null) IslandLyrics.Loading else IslandLyrics.Hidden, song?.id, enabled, providers) {
+    val settings by Stores.settings.state.collectAsState()
+    val result by produceState<IslandLyrics>(if (enabled && song != null) IslandLyrics.Loading else IslandLyrics.Hidden, song?.id, enabled, providers, settings.offlineMode) {
         if (!enabled || song == null) {
             value = IslandLyrics.Hidden
             return@produceState
         }
         value = IslandLyrics.Loading
         value = try {
-            val lyrics = withContext(Dispatchers.IO) { LyricsRepository.get(song, providers) }
+            val lyrics = withContext(Dispatchers.IO) { LyricsRepository.get(song, providers, settings.offlineMode) }
             if (lyrics?.synced == true) IslandLyrics.Ready(lyrics) else IslandLyrics.Unavailable
         } catch (cancelled: CancellationException) {
             throw cancelled

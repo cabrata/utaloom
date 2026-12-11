@@ -54,6 +54,7 @@ private fun <T> load(key: Any?, loader: suspend () -> Result<T>): State<Result<T
 fun HomeScreen() {
     val settings by Stores.settings.state.collectAsState()
     var refresh by remember { mutableIntStateOf(0) }
+    if (settings.offlineMode) return SongListScreen("Offline downloads", "downloads")
     val result by load(settings.cookie to refresh) { YouTube.home() }
     val lib by Stores.library.state.collectAsState()
     val page = result?.getOrNull()
@@ -69,6 +70,15 @@ fun HomeScreen() {
                         Text(settings.accountName?.let { "Welcome back, $it" } ?: "Discover your next favorite", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     IconButton({ refresh++ }) { Icon(Icons.Default.Refresh, "Refresh") }
+                }
+            }
+            if (com.utaloom.data.encoreYears(lib).isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Your Encore", style = MaterialTheme.typography.titleLarge)
+                        Text("Revisit your recorded listening year.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlinedButton({ Nav.go(Screen.Encore) }) { Text("Open Encore") }
                 }
             }
             if (!page.chips.isNullOrEmpty()) item {
@@ -88,6 +98,8 @@ fun HomeScreen() {
 
 @Composable
 fun ExploreScreen() {
+    val settings by Stores.settings.state.collectAsState()
+    if (settings.offlineMode) return OfflineNotice("Explore needs a connection")
     val result by load(Unit) { YouTube.explore() }
     val charts by load("charts") { YouTube.getChartsPage() }
     val page = result?.getOrNull()
@@ -132,6 +144,7 @@ private val SearchFilters = linkedMapOf<String, YouTube.SearchFilter?>(
 fun SearchScreen(query: String) {
     var filter by remember(query) { mutableStateOf("All") }
     val settings by Stores.settings.state.collectAsState()
+    if (settings.offlineMode) return OfflineSearch(query)
     var all by remember(query, filter) { mutableStateOf<SearchSummaryPage?>(null) }
     var list by remember(query, filter) { mutableStateOf<List<YTItem>>(emptyList()) }
     var continuation by remember(query, filter) { mutableStateOf<String?>(null) }
@@ -198,6 +211,31 @@ fun SearchScreen(query: String) {
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun OfflineNotice(title: String) {
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineSmall)
+        Text("Offline mode only uses downloaded music and cached lyrics.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button({ Stores.settings.update { it.copy(offlineMode = false) } }) { Text("Go online") }
+        OutlinedButton({ Nav.go(Screen.SongList("Offline downloads", "downloads")) }) { Text("Open downloads") }
+    }
+}
+
+@Composable
+private fun OfflineSearch(query: String) {
+    val library by Stores.library.state.collectAsState()
+    val settings by Stores.settings.state.collectAsState()
+    val songs = remember(library, query, settings.hideExplicit) {
+        downloadedSongs(library).filter { (!settings.hideExplicit || !it.explicit) && "${it.title} ${it.artistText} ${it.album.orEmpty()}".contains(query.trim(), ignoreCase = true) }
+    }
+    VScrollColumn(Modifier.fillMaxSize()) {
+        item { SectionTitle("Downloaded results for \"$query\"") }
+        item { Text("Offline mode: searching downloaded music on this device.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (songs.isEmpty()) item { Text("No downloaded songs match. Change your search or go online in Settings > Downloads.", Modifier.padding(24.dp)) }
+        itemsIndexed(songs, key = { _, song -> song.id }) { index, song -> SongRow(song, { Player.playQueue(songs, index, "Offline search") }) }
     }
 }
 

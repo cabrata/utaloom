@@ -53,6 +53,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -82,6 +85,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
@@ -115,8 +120,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.withFrameNanos
 import com.utaloom.shared.LyricWord
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -163,7 +166,7 @@ private fun SeekBar(s: PlayerState, enabled: Boolean, modifier: Modifier = Modif
         Row(Modifier.fillMaxWidth()) {
             Text(formatTime(if (dragging) (dragValue * dur).toLong() else s.positionMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
-            s.addonSource?.let { Text(it, Modifier.weight(2f, fill = false), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1) }
+            AudioQualityButton(s)
             Spacer(Modifier.weight(1f))
             Text(formatTime(s.durationMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -212,28 +215,49 @@ private fun LikeButton(song: Song) {
 @Composable
 private fun DownloadButton(song: Song) {
     val progress by Downloads.progress.collectAsState()
+    val settings by Stores.settings.state.collectAsState()
     val lib by Stores.library.state.collectAsState()
     val p = progress[song.id]
-    val done = remember(lib.downloaded, song.id) { Downloads.isDownloaded(song.id) }
+    val done = remember(lib.downloaded, song.id, p) { Downloads.isDownloaded(song.id) }
     when {
-        p != null -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(progress = { p }, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+        p != null -> IconButton({ Downloads.cancel(song.id) }, Modifier.semantics { contentDescription = "Cancel download: ${song.title}" }) {
+            Box(contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(progress = { p }, modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+                Icon(Icons.Default.Close, null, Modifier.size(16.dp))
+            }
         }
         done -> IconButton({ Downloads.delete(song.id) }) { Icon(Icons.Default.DownloadDone, "Remove download", tint = MaterialTheme.colorScheme.primary) }
-        else -> IconButton({ Downloads.download(listOf(song)) }) { Icon(Icons.Default.Download, "Download") }
+        else -> IconButton({ Downloads.download(listOf(song)) }, enabled = !settings.offlineMode) { Icon(Icons.Default.Download, if (settings.offlineMode) "Go online to download" else "Download") }
+    }
+}
+
+@Composable
+private fun AudioQualityButton(s: PlayerState) {
+    val settings by Stores.settings.state.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    if (open) AudioPipelineDialog(s.audioQuality, { open = false }, loading = s.isBuffering, error = s.error,
+        outputName = s.audioOutput.name, speed = s.speed, pitch = s.pitch, equalizerEnabled = settings.equalizerEnabled, normalizationEnabled = settings.normalizeVolume)
+    TextButton({ open = true }, Modifier.widthIn(max = 180.dp).heightIn(min = 24.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+        Text(s.audioQuality?.label ?: s.addonSource ?: "Audio details", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun VolumeControl(s: PlayerState) {
+    var output by remember { mutableStateOf(false) }
+    if (output) AudioOutputDialog(Player::audioOutputs, Player::selectAudioOutputDevice, { output = false })
     Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton({ output = true }) {
+            val headphones = listOf("headphone", "headset", "earbud").any { s.audioOutput.name.contains(it, ignoreCase = true) }
+            Icon(if (headphones) Icons.Default.Headphones else Icons.Default.Speaker, "Audio output: ${s.audioOutput.name}")
+        }
         IconButton(Player::toggleMute) {
             Icon(if (s.muted || s.volume == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, if (s.muted) "Unmute" else "Mute")
         }
         Slider(
             value = if (s.muted) 0f else s.volume / 100f,
             onValueChange = { Player.setVolume((it * 100).toInt()) },
-            modifier = Modifier.width(110.dp).height(24.dp),
+            modifier = Modifier.width(88.dp).height(24.dp).semantics { contentDescription = "Playback volume" },
         )
     }
 }
@@ -490,11 +514,16 @@ fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
     val s by Player.state.collectAsState()
     val guest = isGuest()
     val list = rememberLazyListState()
+    var saveQueue by remember { mutableStateOf<List<Song>?>(null) }
+    saveQueue?.let { snapshot ->
+        SaveQueueDialog(snapshot, s.queueTitle.orEmpty(), { saveQueue = null })
+    }
     LaunchedEffect(s.index) { if (s.index > 0) list.animateScrollToItem((s.index - 1).coerceAtLeast(0)) }
     Column(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(s.queueTitle ?: "Queue", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${s.queue.size} songs", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (s.queue.isNotEmpty()) TextButton({ saveQueue = s.queue.toList() }) { Text("Save") }
             if (!guest && s.queue.size > 1) TextButton(Player::clearQueue) { Text("Clear") }
         }
         if (s.queue.isEmpty()) return@Column EmptyBox("Queue is empty", Icons.AutoMirrored.Filled.QueueMusic)
@@ -522,18 +551,40 @@ fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
     }
 }
 
+@Composable
+private fun SaveQueueDialog(songs: List<Song>, initialName: String, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(initialName.take(200)) }
+    val error = playlistNameError(name)
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Save queue as playlist") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Save ${songs.distinctBy { it.id }.size} songs in their displayed order. Playback stays unchanged.")
+            androidx.compose.material3.OutlinedTextField(name, { name = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("Playlist name") }, singleLine = true,
+                isError = name.isNotEmpty() && error != null, supportingText = { Text(error ?: "${name.trim().length}/200") })
+        }
+    }, confirmButton = { TextButton({
+        val id = Library.createPlaylist(name.trim(), songs.distinctBy { it.id })
+        onDismiss()
+        Nav.go(Screen.LocalPlaylist(id))
+    }, enabled = error == null) { Text("Save playlist") } }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+}
+
 /** Synced lyrics: auto-scrolls to the active line, click a line to seek (host / solo only). */
 @Composable
 fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
     val s by Player.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
     val guest = isGuest()
+    val library by Stores.library.state.collectAsState()
     val song = s.current ?: return EmptyBox("Nothing playing", Icons.Default.Lyrics)
+    val lyricOffset = library.lyricsOffsets[song.id]?.coerceIn(-9999, 9999) ?: 0L
+    var offsetDialog by remember(song.id) { mutableStateOf(false) }
+    var shareDialog by remember(song.id) { mutableStateOf(false) }
+    if (offsetDialog) LyricsOffsetDialog(song, lyricOffset) { offsetDialog = false }
     var reload by remember { mutableStateOf(0) }
-    val lyrics by produceState<Result<Lyrics?>?>(null, song.id, settings.lyricsProviders, reload) {
+    val lyrics by produceState<Result<Lyrics?>?>(null, song.id, settings.lyricsProviders, settings.offlineMode, reload) {
         value = null
         value = try {
-            Result.success(withContext(Dispatchers.IO) { LyricsRepository.get(song, settings.lyricsProviders) })
+            Result.success(withContext(Dispatchers.IO) { LyricsRepository.get(song, settings.lyricsProviders, settings.offlineMode) })
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -550,6 +601,7 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
             }
         }
     }
+    if (shareDialog) LyricsShareDialog(song, ly) { shareDialog = false }
     val fontSize = settings.lyricsTextSize.sp
     val style = LyricStyle.copy(fontSize = fontSize, lineHeight = fontSize * 1.3f)
     val romanizedLines by produceState<List<String?>?>(
@@ -674,7 +726,7 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                 }
             }
         } else {
-            val pos = smoothPosition(s.positionMs, s.isPlaying, settings.playbackSpeed)
+            val pos = (lyricPlayhead(s) + lyricOffset).coerceAtLeast(0)
             val items = remember(ly) { lyricItems(ly.lines) }
             // Focus = latest started line or gap. Background vocals never take focus, they light up with their line.
             val current = items.indexOfLast { (it.line < 0 || !ly.lines[it.line].background) && it.startMs <= pos + 300 }
@@ -711,20 +763,22 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                                 romanized = romanizedLines?.getOrNull(item.line),
                                 translated = translatedLines?.getOrNull(item.line),
                                 romanizeAsMain = settings.lyricsRomanizeAsMain,
-                                onClick = if (guest) null else ({ Player.seekTo(line.timeMs); if (!s.isPlaying) Player.play() }),
+                                onClick = if (guest) null else ({ Player.seekTo((line.timeMs - lyricOffset).coerceAtLeast(0)); if (!s.isPlaying) Player.play() }),
                             )
                         }
                     }
                 }
             }
         }
-        Row(
+        FlowRow(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("Source: ${ly.provider}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Source: ${ly.provider}", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton({ shareDialog = true }) { Text("Share", style = MaterialTheme.typography.labelSmall) }
+                if (ly.synced) TextButton({ offsetDialog = true }) { Text("Timing", style = MaterialTheme.typography.labelSmall) }
                 if (isTranslating) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Text("Translating...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -736,7 +790,7 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                         Text("Clear translation", style = MaterialTheme.typography.labelSmall)
                     }
                 } else {
-                    TextButton(onClick = {
+                    TextButton(enabled = !settings.offlineMode, onClick = {
                         if (provider.requiresApiKey && settings.lyricsTranslationKey.isBlank()) {
                             localError = "Please enter your DeepL API key in Settings > Lyrics first, or switch the provider to Google Translate (free)."
                         } else {
@@ -749,21 +803,6 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
             }
         }
     }
-}
-
-/** VLC reports time every ~250 ms, so interpolate between reports with the frame clock for smooth word fills. */
-@Composable
-private fun smoothPosition(reported: Long, playing: Boolean, speed: Float = 1f): Long {
-    var now by remember { mutableLongStateOf(reported) }
-    LaunchedEffect(reported, playing, speed) {
-        now = reported
-        if (!playing) return@LaunchedEffect
-        // The frame clock has its own time base, so measure from the first frame.
-        val base = withFrameNanos { it }
-        val effectiveSpeed = if (speed <= 0f) 1f else speed
-        while (true) withFrameNanos { now = reported + ((it - base) * effectiveSpeed / 1_000_000).toLong() }
-    }
-    return now
 }
 
 /**
@@ -789,11 +828,12 @@ private fun LyricRow(
     val scale by animateFloatAsState(if (active) 1f else 0.94f, motion)
     val alpha by animateFloatAsState(if (active) 1f else if (sharp) 0.5f else 0.42f - d * 0.05f, motion)
     val blur by animateDpAsState(if (active || sharp) 0.dp else (d * 1.2f).dp, spring(stiffness = 120f))
-    // Duet: second singer on the right, both together centered.
+    val rtl = isRtlLyric(line.text)
+    // Duet placement takes priority; untagged RTL lines align with their reading direction.
     val (align, textAlign, originX) = when (line.agent) {
-        "v2" -> Triple(Alignment.End, TextAlign.End, 1f)
+        "v2" -> if (rtl) Triple(Alignment.Start, TextAlign.Left, 0f) else Triple(Alignment.End, TextAlign.End, 1f)
         "v1000" -> Triple(Alignment.CenterHorizontally, TextAlign.Center, 0.5f)
-        else -> Triple(Alignment.Start, TextAlign.Start, 0f)
+        else -> if (rtl) Triple(Alignment.End, TextAlign.Right, 1f) else Triple(Alignment.Start, TextAlign.Start, 0f)
     }
     val romAvailable = !romanized.isNullOrBlank()
     // Romanization as main swaps the primary/secondary lines; word karaoke only applies to the original.
@@ -812,11 +852,13 @@ private fun LyricRow(
         when {
             active && !asMain && line.words.isNotEmpty() -> {
                 val gap = with(LocalDensity.current) { (style.fontSize * 0.26f).toDp() }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(gap, align)) {
-                    for (w in lyricWordGroups(line.text, line.words)) KaraokeWord(w, pos, style, color)
+                CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        for (w in lyricWordGroups(line.text, line.words)) KaraokeWord(w, pos, style, color, rtl)
+                    }
                 }
             }
-            else -> Text(mainText, style = style, color = color, textAlign = textAlign)
+            else -> Text(mainText, style = style.copy(textDirection = TextDirection.Content), color = color, textAlign = textAlign)
         }
         if (!subText.isNullOrBlank()) {
             Spacer(Modifier.height(3.dp))
@@ -841,7 +883,7 @@ private fun LyricRow(
 
 /** A word fills left to right with a soft edge, lifts slightly as it is sung, and glows when held long. */
 @Composable
-private fun KaraokeWord(sylls: List<LyricWord>, pos: Long, style: TextStyle, color: Color) {
+private fun KaraokeWord(sylls: List<LyricWord>, pos: Long, style: TextStyle, color: Color, rtl: Boolean = false) {
     val text = sylls.joinToString("") { it.text }
     var lit = 0f
     for (w in sylls) {
@@ -861,7 +903,8 @@ private fun KaraokeWord(sylls: List<LyricWord>, pos: Long, style: TextStyle, col
         else -> {
             val e = 0.12f
             val q = -e + p * (1 + 2 * e)
-            Brush.horizontalGradient((q - e).coerceIn(0f, 1f) to color, (q + e).coerceIn(0f, 1f) to dim)
+            if (rtl) Brush.horizontalGradient((1f - q - e).coerceIn(0f, 1f) to dim, (1f - q + e).coerceIn(0f, 1f) to color)
+            else Brush.horizontalGradient((q - e).coerceIn(0f, 1f) to color, (q + e).coerceIn(0f, 1f) to dim)
         }
     }
     Text(

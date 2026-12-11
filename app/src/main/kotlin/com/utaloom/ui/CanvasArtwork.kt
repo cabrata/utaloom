@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,9 +45,10 @@ internal val LocalCanvasActive = staticCompositionLocalOf { true }
 
 @Composable
 internal fun rememberCanvasUrl(song: Song?, enabled: Boolean, spDc: String?): String? {
-    var url by remember(song?.id, song?.title, song?.artists, enabled, spDc) { mutableStateOf<String?>(null) }
-    LaunchedEffect(song?.id, song?.title, song?.artists, enabled, spDc) {
-        if (enabled && song != null && !spDc.isNullOrBlank()) {
+    val settings by Stores.settings.state.collectAsState()
+    var url by remember(song?.id, song?.title, song?.artists, enabled, spDc, settings.offlineMode) { mutableStateOf<String?>(null) }
+    LaunchedEffect(song?.id, song?.title, song?.artists, enabled, spDc, settings.offlineMode) {
+        if (!settings.offlineMode && enabled && song != null && !spDc.isNullOrBlank()) {
             url = SpotifyCanvasClient.fetchCanvas(song.title, song.artists.firstOrNull().orEmpty(), spDc)
         }
     }
