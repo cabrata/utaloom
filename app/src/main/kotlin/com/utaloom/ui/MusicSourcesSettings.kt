@@ -1,6 +1,7 @@
 package com.utaloom.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -11,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -80,6 +82,16 @@ fun MusicSourcesSettings() {
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Auto and Lossless streaming try add-ons before YouTube Music. High and Low streaming use YouTube Music only. Add-on quality choices are requests, not measured output quality.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().toggleable(s.preferDolbyAtmos, role = Role.Switch) { enabled ->
+            Stores.settings.update { it.copy(preferDolbyAtmos = enabled) }
+        }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Prefer Dolby Atmos", style = MaterialTheme.typography.titleSmall)
+                Text("Request Atmos mixes from add-ons when available. This selects a stream format; Windows DirectSound cannot confirm Atmos decoding or spatial output.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(s.preferDolbyAtmos, onCheckedChange = null)
+        }
         if (s.offlineMode) Text("Offline mode: add-on checks, tests and adding links are paused. Only downloaded audio plays.", style = MaterialTheme.typography.bodyMedium)
         if (addons.isEmpty()) Text("No add-ons configured. Add a server when online to request alternate formats.", style = MaterialTheme.typography.bodyMedium)
         addons.forEachIndexed { i, addon ->

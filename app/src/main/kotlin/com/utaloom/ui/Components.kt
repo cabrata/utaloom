@@ -30,6 +30,9 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
@@ -47,6 +50,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -96,6 +103,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -122,7 +137,7 @@ import com.utaloom.data.toSong
 import com.utaloom.playback.Downloads
 import com.utaloom.playback.Player
 import com.utaloom.together.ListenTogether
-import com.utaloom.together.Role
+import com.utaloom.together.Role as TogetherRole
 import com.utaloom.innertube.models.AlbumItem
 import com.utaloom.innertube.models.ArtistItem
 import com.utaloom.innertube.models.EpisodeItem
@@ -217,7 +232,7 @@ fun VScrollColumn(
             state = state, contentPadding = contentPadding,
             verticalArrangement = verticalArrangement, horizontalAlignment = horizontalAlignment, content = content,
         )
-        if (state.canScrollBackward || state.canScrollForward) Box(Modifier.matchParentSize()) {
+        if (state.canScrollBackward || state.canScrollForward) Box(Modifier.fillMaxSize()) {
             VerticalScrollbar(rememberScrollbarAdapter(state),
                 Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(horizontal = 2.dp), style = scrollBarStyle())
         }
@@ -235,7 +250,7 @@ fun VScrollBox(
     Box(modifier, propagateMinConstraints = true) {
         Box(Modifier.fillMaxWidth().padding(end = 12.dp).dragToScroll(state, Orientation.Vertical).verticalScroll(state),
             contentAlignment = contentAlignment, content = content)
-        if (state.canScrollBackward || state.canScrollForward) Box(Modifier.matchParentSize()) {
+        if (state.canScrollBackward || state.canScrollForward) Box(Modifier.fillMaxSize()) {
             VerticalScrollbar(rememberScrollbarAdapter(state),
                 Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(horizontal = 2.dp), style = scrollBarStyle())
         }
@@ -309,6 +324,11 @@ fun YTItem.subtitle(): String = when (this) {
     is EpisodeItem -> listOfNotNull("Episode", author?.name).joinToString(" • ")
 }
 
+internal fun songRowSubtitle(song: Song): String = listOfNotNull(
+    song.artistText.ifBlank { null },
+    song.duration?.takeIf { it > 0 }?.let { formatTime(it * 1000L) },
+).joinToString(" • ")
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongRow(
@@ -321,55 +341,66 @@ fun SongRow(
     extraMenu: (@Composable (close: () -> Unit) -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    var menu by remember { mutableStateOf(false) }
-    val liked by Stores.library.state.collectAsState()
-    val isLiked = liked.liked.any { it.id == song.id }
-    val bg = if (playing) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
-            .combinedClickable(onClick = onClick, onDoubleClick = onClick, onLongClickLabel = "Song actions", onLongClick = { menu = true })
-            .pointerInput(song.id) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                            menu = true
-                            event.changes.forEach { it.consume() }
+    var menu by remember(song.id) { mutableStateOf(false) }
+    val library by Stores.library.state.collectAsState()
+    val isLiked = library.liked.any { it.id == song.id }
+    val interaction = rememberControlInteraction()
+    val shape = RoundedCornerShape(6.dp)
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val compact = maxWidth < 480.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 56.dp).clip(shape)
+                .background(if (playing) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                .desktopControl(interaction, shape)
+                .semantics { if (playing) stateDescription = "Now playing" }
+                .combinedClickable(interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current,
+                    role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Play ${song.title}", onClick = onClick, onDoubleClick = onClick,
+                    onLongClickLabel = "Song actions", onLongClick = { menu = true })
+                .pointerInput(song.id) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                menu = true
+                                event.changes.forEach { it.consume() }
+                            }
                         }
                     }
+                }.padding(start = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (index != null && !showThumb) Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+                if (playing) Icon(Icons.AutoMirrored.Filled.VolumeUp, "Now playing", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                else Text("$index", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (showThumb) Box {
+                Thumb(song.thumbnail, 44.dp, RoundedCornerShape(4.dp))
+                if (playing) Box(Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.VolumeUp, "Now playing", tint = Color.White)
                 }
             }
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        if (index != null) Text("$index", Modifier.width(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        if (showThumb) Box {
-            Thumb(song.thumbnail, 48.dp)
-            if (playing) Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = androidx.compose.ui.graphics.Color.White)
+            Column(Modifier.weight(1f)) {
+                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (playing) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isLiked) Icon(Icons.Default.Favorite, "Liked", Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
+                    if (song.explicit) Icon(Icons.Default.Explicit, "Explicit", Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (Downloads.isDownloaded(song.id)) Icon(Icons.Default.DownloadDone, "Downloaded", Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(songRowSubtitle(song), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (compact && trailing != null) FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp)) { trailing() }
             }
-        }
-        Column(Modifier.weight(1f)) {
-            Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
-                color = if (playing) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (song.explicit) Icon(Icons.Default.Explicit, null, Modifier.size(16.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (Downloads.isDownloaded(song.id)) Icon(Icons.Default.DownloadDone, null, Modifier.size(16.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
-                Text(listOfNotNull(song.artistText.ifBlank { null }, song.album).joinToString(" • "), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!compact) trailing?.invoke()
+            Box {
+                val menuInteraction = rememberControlInteraction()
+                IconButton({ menu = true }, Modifier.size(44.dp).desktopControl(menuInteraction, CircleShape), interactionSource = menuInteraction) {
+                    Icon(Icons.Default.MoreVert, "More actions for ${song.title}")
+                }
+                SongMenu(song, menu, { menu = false }, extraMenu)
             }
-        }
-        trailing?.invoke()
-        if (isLiked) Icon(Icons.Default.Favorite, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-        song.duration?.let { Text(formatTime(it * 1000L), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        Box {
-            IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "More actions for ${song.title}") }
-            SongMenu(song, menu, { menu = false }, extraMenu)
         }
     }
 }
@@ -380,7 +411,7 @@ fun SongMenu(song: Song, expanded: Boolean, onDismiss: () -> Unit, extra: (@Comp
     val clipboard = LocalClipboardManager.current
     val lt by ListenTogether.state.collectAsState()
     DropdownMenu(expanded, onDismiss) {
-        if (lt.role == Role.GUEST) {
+        if (lt.role == TogetherRole.GUEST) {
             MenuItem("Suggest to host", Icons.Default.Groups) { ListenTogether.suggest(song); onDismiss() }
         } else {
             MenuItem("Play next", Icons.Default.SkipNext) { Player.playNext(listOf(song)); onDismiss() }
@@ -434,14 +465,27 @@ fun AddToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.combinedClickableCompat(onClick: () -> Unit) = this.then(Modifier.combinedClickable(onClick = onClick))
 
-/** Square / round card used in carousels and grids. */
+/** Artwork stays primary. The overlay plays real endpoints; the card itself keeps its browse action. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ItemCard(item: YTItem, width: Dp = 168.dp, onClick: () -> Unit = { openItem(item) }) {
-    var menu by remember { mutableStateOf(false) }
+fun ItemCard(item: YTItem, width: Dp = 168.dp, onClick: () -> Unit = { openItem(item) }, showPlayOverlay: Boolean = false) {
+    var menu by remember(item.id) { mutableStateOf(false) }
     val round = item is ArtistItem
+    val interaction = rememberControlInteraction()
+    val shape = RoundedCornerShape(6.dp)
+    val play: (() -> Unit)? = when (item) {
+        is SongItem -> ({ Player.playRadio(item.toSong()) })
+        is EpisodeItem -> ({ openItem(item) })
+        is AlbumItem -> item.playlistId.takeIf { it.isNotBlank() }?.let { id -> ({ Player.startRadio(com.utaloom.innertube.models.WatchEndpoint(playlistId = id), item.title) }) }
+        is PlaylistItem -> item.playEndpoint?.let { ep -> ({ Player.startRadio(ep, item.title) }) }
+        is PodcastItem -> item.playEndpoint?.let { ep -> ({ Player.startRadio(ep, item.title) }) }
+        is ArtistItem -> item.playEndpoint?.let { ep -> ({ Player.startRadio(ep, item.title) }) }
+    }
     Column(
-        Modifier.width(width).clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick, onLongClickLabel = "Item actions", onLongClick = { menu = true })
+        Modifier.width(width).clip(shape).desktopControl(interaction, shape)
+            .combinedClickable(interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current,
+                role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open ${item.title}", onClick = onClick,
+                onLongClickLabel = "Item actions", onLongClick = { menu = true })
             .pointerInput(item.id) {
                 awaitPointerEventScope {
                     while (true) {
@@ -452,18 +496,35 @@ fun ItemCard(item: YTItem, width: Dp = 168.dp, onClick: () -> Unit = { openItem(
                         }
                     }
                 }
-            }
-            .padding(8.dp),
-        horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start,
+            }.padding(8.dp),
+        horizontalAlignment = Alignment.Start,
     ) {
         Box {
-            Thumb(item.thumbnail, width - 16.dp, if (round) CircleShape else RoundedCornerShape(10.dp))
+            val artShape = if (round) CircleShape else RoundedCornerShape(5.dp)
+            Thumb(item.thumbnail, (width - 16.dp).coerceAtLeast(0.dp), artShape)
+            if (showPlayOverlay && play != null && width >= 100.dp) {
+                val playInteraction = rememberControlInteraction()
+                FilledIconButton(play, Modifier.align(Alignment.BottomEnd).padding(4.dp).size(44.dp).desktopControl(playInteraction, CircleShape),
+                    shape = CircleShape, interactionSource = playInteraction,
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Black.copy(alpha = 0.7f), contentColor = Color.White)) {
+                    Icon(Icons.Default.PlayArrow, "Play ${item.title}")
+                }
+            }
             ItemMenu(item, menu) { menu = false }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
-        Text(item.subtitle(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(6.dp))
+        Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
+        Text(item.gridSubtitle(), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+private fun YTItem.gridSubtitle(): String = when (this) {
+    is SongItem -> artists.joinToString(", ") { it.name }
+    is AlbumItem -> artists?.joinToString(", ") { it.name }.orEmpty()
+    is PlaylistItem -> listOfNotNull(author?.name, songCountText).joinToString(" • ")
+    is PodcastItem -> author?.name.orEmpty()
+    is EpisodeItem -> author?.name.orEmpty()
+    is ArtistItem -> "Artist"
 }
 
 @Composable

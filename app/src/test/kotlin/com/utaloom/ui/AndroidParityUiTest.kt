@@ -49,6 +49,7 @@ import com.utaloom.playback.AudioOutputState
 import com.utaloom.playback.AudioQualityInfo
 import com.utaloom.playback.PlayedAudio
 import com.utaloom.playback.Player
+import com.utaloom.playback.PlayerState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.Json
@@ -73,6 +74,7 @@ class AndroidParityUiTest {
         val base = if ("win" in os) System.getenv("APPDATA") else System.getenv("XDG_DATA_HOME")
         assumeTrue("Requires isolated Stores environment under build, never a real profile",
             "mac" !in os && base != null && File(base).canonicalFile.toPath().startsWith(File("build").canonicalFile.toPath()))
+        configureImageLoader()
     }
 
     @Test
@@ -81,7 +83,6 @@ class AndroidParityUiTest {
         try {
             Stores.settings.update { Settings(offlineMode = true, darkMode = "light", dynamicColor = false) }
             Scene(360, 800) { SettingsScreen(isMobile = true) }.use { ui ->
-                ui.click("Settings category: Accounts & integrations")
                 ui.click("Appearance")
                 ui.click("App style: Material")
                 ui.click("Utaloom Glass")
@@ -128,27 +129,42 @@ class AndroidParityUiTest {
             Scene(1200, 900) { SettingsScreen(isMobile = false) }.use { ui ->
                 for ((query, category, content) in listOf(
                     Triple("glass", "Appearance", "App style: Material"),
-                    Triple("equalizer", "Playback & audio", "Audio quality: Automatic"),
+                    Triple("equalizer", "Player & audio", "Audio quality: Automatic"),
                     Triple("streaming primary", "Music sources", "No add-ons configured. Add a server when online to request alternate formats."),
                     Triple("romanization", "Lyrics", "Lyrics providers"),
                     Triple("websocket", "Listen Together", "WebSocket URL"),
-                    Triple("explicit", "Content & privacy", "Content locale"),
-                    Triple("backup", "Downloads & backup", "Offline mode"),
-                    Triple("tray", "Desktop", "Minimize to tray"),
+                    Triple("explicit", "Content", "Content locale"),
+                    Triple("privacy", "Privacy", "Pause listening history"),
+                    Triple("alarm", "Music alarms", "Add music alarm"),
+                    Triple("offline", "Downloads & storage", "Offline mode"),
+                    Triple("restore", "Backup & restore", "Export backup"),
+                    Triple("tray", "Advanced", "Minimize to tray"),
                     Triple("github", "About", "Check for updates"),
                     Triple("cookie", "Accounts & integrations", "Paste cookie"),
                 )) {
                     ui.search(query)
                     ui.click(category)
                     ui.requireText(content)
+                    if (category == "Music alarms") {
+                        ui.click("Add music alarm")
+                        ui.click("Save alarm")
+                        ui.requireText("Choose a local playlist.")
+                        ui.click("Cancel")
+                    }
+                    if (category == "Content") {
+                        ui.click("Hide video songs")
+                        assertTrue(Stores.settings.value.hideVideoSongs)
+                        ui.click("Hide YouTube Shorts")
+                        assertTrue(Stores.settings.value.hideYoutubeShorts)
+                    }
                 }
                 assertFalse(ui.enabled("Sign in with browser"))
                 assertFalse(ui.enabled("Paste cookie"))
                 ui.search("github")
                 ui.click("About")
                 assertFalse(ui.enabled("Check for updates"))
-                ui.search("backup")
-                ui.click("Downloads & backup")
+                ui.search("offline")
+                ui.click("Downloads & storage")
                 ui.click("Offline mode")
                 assertFalse(Stores.settings.value.offlineMode)
                 ui.click("Download quality: High")
@@ -198,21 +214,32 @@ class AndroidParityUiTest {
                 Scene(width, height) { UtaloomApp(fullscreen = false, onFullscreenChange = {}) }.use { ui ->
                     ui.requireText("Your library")
                     ui.assertFits("Library")
-                    ui.assertFits("Settings")
+                    ui.assertFits("Account and settings")
                     ui.capture("shell-library-$style-$width")
                     ui.scrollTo(playlist.name)
                     ui.capture("library-local-shelf-$style-$width")
                     ui.click(playlist.name)
                     assertEquals(Screen.LocalPlaylist(playlist.id), Nav.current)
+                    ui.scrollTo(playlist.songs.single().title)
                     ui.requireText(playlist.songs.single().title)
                     ui.assertFits("Back")
                     ui.click("Back")
                     assertEquals(Screen.Library, Nav.current)
                     ui.requireText("Your library")
-                    ui.click("Settings")
+                    ui.click("Account and settings")
                     assertEquals(Screen.Settings, Nav.current)
                     ui.requireText("Search settings")
                     ui.capture("shell-settings-$style-$width")
+                    ui.click("Search")
+                    assertEquals(Screen.Search(""), Nav.current)
+                    ui.requireText("Search downloaded music using the field above.")
+                    ui.click("Home")
+                    assertEquals(Screen.Home, Nav.current)
+                    ui.requireText("Home")
+                    ui.click("Together")
+                    assertEquals(Screen.Together, Nav.current)
+                    ui.click("Library")
+                    assertEquals(Screen.Library, Nav.current)
                     assertEquals("Navigation must preserve paused playback", player, Player.state.value)
                 }
             }
@@ -265,6 +292,122 @@ class AndroidParityUiTest {
             Stores.queue.update { persisted }
             Stores.library.update { library }
             Stores.settings.update { settings }
+            Nav.stack.clear(); Nav.stack.addAll(navigation)
+        }
+    }
+
+    @Test
+    fun materialPhonePlayerMatchesAndroidCompositionAtTallAndShortHeights() {
+        assumeTrue("Player fixture needs an uninitialized engine", !Player.available)
+        val settings = Stores.settings.value
+        val queue = Stores.queue.value
+        val previous = Player.state.value
+        val navigation = Nav.stack.toList()
+        val track = Song("android-parity-player", "Yellow", listOf("Coldplay"), duration = 266)
+        try {
+            Stores.settings.update { Settings(appStyle = "material", darkMode = "dark", offlineMode = true, dynamicColor = false, persistentQueue = false) }
+            // Fixture only: set UI state without starting a decoder, resolver, or network request.
+            val state = Player::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(Player)
+            (state as kotlinx.coroutines.flow.MutableStateFlow<PlayerState>).value = PlayerState(
+                queue = listOf(track), index = 0, durationMs = 266_000L, queueTitle = "Yellow Mix",
+                volume = previous.volume, audioOutput = previous.audioOutput,
+            )
+            for ((width, height) in listOf(360 to 800, 360 to 500)) {
+                Scene(width, height) { FullPlayer(onClose = {}, fullscreen = false, onToggleFullscreen = {}, compact = true) }.use { ui ->
+                    ui.requireText("Now Playing")
+                    ui.requireText("Yellow Mix")
+                    ui.requireText("Yellow")
+                    ui.requireText("Coldplay")
+                    val artwork = ui.requireText("Now playing artwork").boundsInRoot
+                    val minimumArt = if (height >= 620) width * 0.72f else 180f
+                    check(artwork.width >= minimumArt && artwork.height >= minimumArt) { "Artwork must fit tall and short portrait players: $artwork" }
+                    ui.scrollTo("Playback position")
+                    ui.assertFits("Playback position")
+                    val play = ui.control("Play")
+                    check(play.boundsInRoot.width >= 44f && play.boundsInRoot.height >= 44f)
+                    check(play.boundsInRoot.top > artwork.top) { "Transport must follow artwork in reading order" }
+                    ui.scrollTo("More options")
+                    for (label in listOf("Queue", "Sleep timer", "Shuffle", "Lyrics", "Repeat: off", "More options")) ui.assertFits(label)
+                    ui.capture("android-player-material-$width-$height")
+                    val referenceCover = File(System.getenv("UTALOOM_PARITY_ARTWORK").orEmpty())
+                    if (referenceCover.isFile) {
+                        val state = Player::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(Player) as kotlinx.coroutines.flow.MutableStateFlow<PlayerState>
+                        kotlinx.coroutines.runBlocking {
+                            val loaded = coil3.SingletonImageLoader.get(coil3.PlatformContext.INSTANCE).execute(coil3.request.ImageRequest.Builder(coil3.PlatformContext.INSTANCE).data(referenceCover).build())
+                            check(loaded is coil3.request.SuccessResult) { "Reference artwork failed: $loaded" }
+                        }
+                        state.value = state.value.copy(queue = listOf(track.copy(thumbnail = referenceCover.absolutePath)))
+                        ui.await("reference sleeve") {
+                            ui.capture("android-player-reference-$width-$height")
+                            val cover = ui.requireText("Now playing artwork").boundsInRoot
+                            ui.pixel(width / 2, (cover.top + cover.height * 0.5f).toInt().coerceIn(0, height - 1)).let { it.red > it.blue + 0.05f }
+                        }
+                        state.value = state.value.copy(queue = listOf(track))
+                        ui.frame()
+                    }
+                    ui.click("Share song")
+                    ui.click("Copy song")
+                    assertTrue(ui.copiedText.orEmpty().contains("Yellow"))
+                    ui.key(KeyEvent.VK_ESCAPE)
+                    ui.click("Lyrics")
+                    ui.requireText("Lyrics")
+                    ui.click("Now playing")
+                    ui.scrollTo("Queue")
+                    ui.click("Queue")
+                    ui.requireText("1 songs")
+                    ui.click("Now playing")
+                    ui.requireText("Yellow")
+                }
+            }
+            assertEquals("UI fixture must not mutate the persistent queue", queue, Stores.queue.value)
+            // This fixture has no network artwork. The player must retain its honest local fallback.
+            assertNull(track.thumbnail)
+        } finally {
+            (Player::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(Player) as kotlinx.coroutines.flow.MutableStateFlow<PlayerState>).value = previous
+            Stores.queue.update { queue }
+            Stores.settings.update { settings }
+            Nav.stack.clear(); Nav.stack.addAll(navigation)
+        }
+    }
+
+    @Test
+    fun homeKeepsFourQuickPickRowsAndThreeArtworkColumns() {
+        val settings = Stores.settings.value
+        val library = Stores.library.value
+        val navigation = Nav.stack.toList()
+        val songs = (1..8).map { index -> Song("home-fixture-$index", "Test track $index", listOf("Test artist")) }
+        val endpoint = com.utaloom.innertube.models.BrowseEndpoint("test-mood")
+        val page = com.utaloom.innertube.pages.HomePage(
+            chips = listOf(com.utaloom.innertube.pages.HomePage.Chip("Relax", endpoint, null)),
+            sections = listOf(
+                com.utaloom.innertube.pages.HomePage.Section("Quick picks", null, null, null, songs.map { it.toSongItem() }),
+                com.utaloom.innertube.pages.HomePage.Section("Keep listening", null, null, null, songs.take(3).map { it.toSongItem().copy(id = "keep-${it.id}") }),
+            ),
+        )
+        try {
+            Stores.library.update { LibraryState() }
+            for (style in listOf("material", "glass")) for (width in listOf(360, 1200)) {
+                Stores.settings.update { Settings(appStyle = style, darkMode = "dark", offlineMode = true, dynamicColor = false) }
+                Nav.root(Screen.Home)
+                Scene(width, 900) { HomeScreen(preview = page) }.use { ui ->
+                    ui.await("Home fixture") { ui.find("Quick picks") != null }
+                    ui.requireText("Relax")
+                    ui.requireText("Play all")
+                    for (index in 1..4) ui.assertFits("Test track $index")
+                    val rows = (1..4).map { ui.requireText("Test track $it").boundsInRoot }
+                    check(rows.zipWithNext().all { (a, b) -> a.top < b.top })
+                    ui.capture("home-$style-$width")
+                    ui.scrollTo("Play Test track 3")
+                    val covers = (1..3).map { ui.control("Play Test track $it").boundsInRoot }
+                    check(covers.zipWithNext().all { (a, b) -> a.left < b.left && kotlin.math.abs(a.top - b.top) < 1f })
+                    ui.scrollTo("Refresh recommendations")
+                    ui.click("Refresh recommendations")
+                    ui.requireText("Keep listening")
+                }
+            }
+        } finally {
+            Stores.settings.update { settings }
+            Stores.library.update { library }
             Nav.stack.clear(); Nav.stack.addAll(navigation)
         }
     }
@@ -474,6 +617,7 @@ class AndroidParityUiTest {
         private val keyboard = Canvas()
         private var time = 0L
         init {
+            configureImageLoader()
             dispatchInput("addInput")
             scene.setContent {
                 val settings by Stores.settings.state.collectAsState()

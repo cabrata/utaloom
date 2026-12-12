@@ -24,6 +24,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import com.utaloom.canvas.extractSpDc
+import com.utaloom.data.SavedAccounts
 import com.utaloom.data.Stores
 import com.utaloom.platform.WebLogin
 import com.utaloom.playback.Player
@@ -73,7 +74,7 @@ private suspend fun signInWithCookie(cookie: String) {
         val account = withTimeout(30_000) { withContext(Dispatchers.IO) { YouTube.accountInfo().getOrThrow() } }
         currentCoroutineContext().ensureActive()
         check(account.name.isNotBlank())
-        Stores.settings.update { it.copy(cookie = cookie, visitorData = YouTube.visitorData, dataSyncId = YouTube.dataSyncId,
+        Stores.settings.update { it.copy(cookie = cookie, visitorData = YouTube.visitorData, dataSyncId = YouTube.dataSyncId, authUser = 0,
             accountName = account.name, accountEmail = account.email, accountAvatar = account.thumbnailUrl, syncAccountLikes = false) }
         saved = true
     } finally {
@@ -88,49 +89,7 @@ private suspend fun signInWithCookie(cookie: String) {
 }
 
 @Composable
-private fun SettingsToggle(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand).toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked, onCheckedChange = null)
-    }
-}
-
-@Composable
-private fun SettingsChoice(title: String, description: String, selected: String, options: List<Pair<String, String>>, onChange: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    @Composable
-    fun Details(modifier: Modifier) {
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-    @Composable
-    fun Choice() {
-        Box {
-            val selectedLabel = options.firstOrNull { it.first == selected }?.second ?: selected
-            OutlinedButton({ open = true }, Modifier.pointerHoverIcon(PointerIcon.Hand).semantics { contentDescription = "$title: $selectedLabel" }) { Text(selectedLabel); Icon(Icons.Default.ArrowDropDown, null) }
-            DropdownMenu(open, { open = false }) {
-                options.forEach { (value, label) -> DropdownMenuItem({ Text(label) }, { onChange(value); open = false }, Modifier.pointerHoverIcon(PointerIcon.Hand)) }
-            }
-        }
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
-        if (maxWidth < 500.dp * LocalDensity.current.fontScale) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Details(Modifier.fillMaxWidth())
-            Choice()
-        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Details(Modifier.weight(1f))
-            Choice()
-        }
-    }
-}
-
-@Composable
-fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Dalvik") {
+fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Dalvik", initialCategory: String? = null) {
     val s by Stores.settings.state.collectAsState()
     val lib by Stores.library.state.collectAsState()
     var login by remember { mutableStateOf(false) }
@@ -171,75 +130,87 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                 color = if (busy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
         }
     }
-    SettingsNavigation(isMobile) { category ->
-        VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            item { SectionTitle(category.title, Modifier.semantics { heading() }) }
+    SettingsNavigation(isMobile, initialCategory) { category ->
+        VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (category) {
                 SettingsCategory.ACCOUNTS -> {
                     if (s.offlineMode) item {
-                        Text("Offline mode is on. Go online in Downloads & backup to sign in or connect accounts.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Offline mode is on. Go online in Downloads & storage to sign in or connect accounts.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     item {
-                        SectionTitle("YouTube Music account")
-                        @Composable
-                        fun AccountDetails(modifier: Modifier) {
-                            Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(s.accountName ?: "Not signed in", style = MaterialTheme.typography.titleMedium)
-                                s.accountEmail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                Text("Local likes and playlists are kept on this device. Account like sync is optional below.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        @Composable
-                        fun AccountActions() {
-                            if (!isMobile && s.cookie == null) Button({ webLogin("youtube") {
-                                val cookie = WebLogin.run("Sign in to YouTube Music", "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com", "https://music.youtube.com/") { jar ->
-                                    jar.entries.joinToString("; ") { "${it.key}=${it.value}" }.takeIf { loginCookieError(it) == null }
+                        SettingsGroup("YouTube Music account") {
+                            SettingsBlock {
+                                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        if (s.accountAvatar != null) Thumb(s.accountAvatar, 56.dp)
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(s.accountName ?: "Not signed in", style = MaterialTheme.typography.titleMedium)
+                                            s.accountEmail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                            Text("Local likes and playlists stay on this device. Account like sync is optional below.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (!isMobile && s.cookie == null) Button({ webLogin("youtube") {
+                                            val cookie = WebLogin.run("Sign in to YouTube Music", "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com", "https://music.youtube.com/") { jar ->
+                                                jar.entries.joinToString("; ") { "${it.key}=${it.value}" }.takeIf { loginCookieError(it) == null }
+                                            }
+                                            if (cookie != null) signInWithCookie(cookie)
+                                        } }, enabled = browserAccount == null && !s.offlineMode) { Text("Sign in with browser") }
+                                        OutlinedButton({ youtubeError = null; login = true }, enabled = browserAccount == null && !s.offlineMode) { Text(if (s.cookie == null) "Paste cookie" else "Update login") }
+                                        if (s.cookie != null) TextButton({ confirm = "signout" }, enabled = browserAccount == null) { Text("Sign out of YouTube Music") }
+                                    }
                                 }
-                                if (cookie != null) signInWithCookie(cookie)
-                            } }, enabled = browserAccount == null && !s.offlineMode) { Text("Sign in with browser") }
-                            OutlinedButton({ youtubeError = null; login = true }, enabled = browserAccount == null && !s.offlineMode) { Text(if (s.cookie == null) "Paste cookie" else "Update login") }
-                            if (s.cookie != null) TextButton({ confirm = "signout" }, enabled = browserAccount == null) { Text("Sign out of YouTube Music") }
-                        }
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                if (s.accountAvatar != null) Thumb(s.accountAvatar, 56.dp)
-                                AccountDetails(Modifier.weight(1f))
+                                BrowserFeedback("youtube", youtubeError)
                             }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { AccountActions() }
                         }
-                        BrowserFeedback("youtube", youtubeError)
                     }
                     item { AccountSyncSettings() }
+                    item { SettingsGroup("Saved accounts") { SettingsBlock { SavedAccountsSettings() } } }
                     item {
-                        HorizontalDivider(Modifier.padding(horizontal = 24.dp))
-                        SectionTitle("Spotify Canvas")
-                        SettingsToggle("Spotify Canvas", "Show muted video loops in the expanded player. Songs without Canvas use their cover art.", s.spotifyCanvasEnabled) { v -> Stores.settings.update { it.copy(spotifyCanvasEnabled = v) } }
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(if (s.spotifySpDc == null) "Sign in to Spotify to show Canvas loops." else "Signed in to Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (!isMobile && s.spotifySpDc == null) Button({ webLogin("spotify") {
-                                val spDc = WebLogin.run("Sign in to Spotify", "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F", "https://open.spotify.com/") { jar -> jar["sp_dc"]?.let { extractSpDc("sp_dc=$it") } }
-                                if (spDc != null) Stores.settings.update { it.copy(spotifySpDc = spDc) }
-                            } }, enabled = browserAccount == null && !s.offlineMode) { Text("Sign in to Spotify") }
-                            if (s.spotifySpDc != null) TextButton({ spotifyError = null; Stores.settings.update { it.copy(spotifySpDc = null) } }, enabled = browserAccount == null) { Text("Sign out of Spotify") }
+                        SettingsGroup("Spotify") {
+                            SettingsBlock {
+                                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(if (s.spotifySpDc == null) "Sign in to Spotify to show Canvas loops." else "Signed in to Spotify.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Choose Spotify Canvas under Appearance. Songs without a loop use cover art.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (!isMobile && s.spotifySpDc == null) Button({ webLogin("spotify") {
+                                        val spDc = WebLogin.run("Sign in to Spotify", "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F", "https://open.spotify.com/") { jar -> jar["sp_dc"]?.let { extractSpDc("sp_dc=$it") } }
+                                        if (spDc != null) Stores.settings.update { it.copy(spotifySpDc = spDc) }
+                                    } }, enabled = browserAccount == null && !s.offlineMode) { Text("Sign in to Spotify") }
+                                    if (s.spotifySpDc != null) TextButton({ spotifyError = null; Stores.settings.update { it.copy(spotifySpDc = null) } }, enabled = browserAccount == null) { Text("Sign out of Spotify") }
+                                }
+                                BrowserFeedback("spotify", spotifyError)
+                            }
                         }
-                        BrowserFeedback("spotify", spotifyError)
                     }
-                    if (!isMobile) item { HorizontalDivider(Modifier.padding(horizontal = 24.dp)); IntegrationSettings() }
+                    item { SettingsGroup("Connected services") { SettingsBlock { IntegrationSettings() } } }
                 }
                 SettingsCategory.APPEARANCE -> {
-                    item { SettingsChoice("App style", "Choose Material or the Utaloom Glass interface.", s.appStyle, listOf("material" to "Material", "glass" to "Utaloom Glass")) { v -> Stores.settings.update { it.copy(appStyle = v) } } }
-                    item { SettingsChoice("Theme", "Follow your system or choose a fixed appearance.", s.darkMode, listOf("system" to "System", "dark" to "Dark", "light" to "Light", "black" to "Black")) { v -> Stores.settings.update { it.copy(darkMode = v) } } }
-                    item { SettingsToggle("Dynamic color", "Use the current track artwork for the app accent color.", s.dynamicColor) { v -> Stores.settings.update { it.copy(dynamicColor = v) } } }
+                    item {
+                        SettingsGroup("Theme") {
+                            SettingsChoice("App style", "Choose Material or the Utaloom Glass interface.", s.appStyle, listOf("material" to "Material", "glass" to "Utaloom Glass")) { v -> Stores.settings.update { it.copy(appStyle = v) } }
+                            SettingsChoice("Theme", "Follow your system or choose a fixed appearance.", s.darkMode, listOf("system" to "System", "dark" to "Dark", "light" to "Light", "black" to "Black")) { v -> Stores.settings.update { it.copy(darkMode = v) } }
+                            SettingsToggle("Dynamic color", "Use the current track artwork for the app accent color.", s.dynamicColor) { v -> Stores.settings.update { it.copy(dynamicColor = v) } }
+                        }
+                    }
+                    item {
+                        SettingsGroup("Player") {
+                            SettingsChoice("Player background", "Canvas needs a Spotify sign-in and an available video loop. Otherwise cover art is shown.", s.playerBackgroundStyle,
+                                listOf("theme" to "Theme color", "gradient" to "Artwork gradient", "blur" to "Blurred artwork", "canvas" to "Spotify Canvas")) { v -> Stores.settings.update { it.copy(playerBackgroundStyle = v) } }
+                            SettingsToggle("Spotify Canvas", "Allow muted video loops where the selected player background supports them. Sign in under Accounts & integrations.", s.spotifyCanvasEnabled) { v -> Stores.settings.update { it.copy(spotifyCanvasEnabled = v) } }
+                            SettingsToggle("Preview lyrics", "Show upcoming lyric lines in the player. Full lyrics remain available.", s.showLyricsPreview) { v -> Stores.settings.update { it.copy(showLyricsPreview = v) } }
+                        }
+                    }
                 }
                 SettingsCategory.PLAYBACK -> {
-                    item { SettingsChoice("Audio quality", "Automatic and Add-on / lossless try configured add-ons, then fall back to YouTube. Lossless depends on the add-on. High and Low use YouTube only. Applies to the next track; download quality is set under Downloads.", s.audioQuality, listOf("AUTO" to "Automatic", "LOSSLESS" to "Add-on / lossless", "HIGH" to "High (YouTube)", "LOW" to "Low (YouTube)")) { v -> Stores.settings.update { it.copy(audioQuality = v) } } }
-                    item { SettingsToggle("Volume normalization", "Reduce volume differences between tracks. Applies when loading the next track.", s.normalizeVolume) { v -> Stores.settings.update { it.copy(normalizeVolume = v) } } }
-                    item { SettingsToggle("Smart shuffle", "Mix a recommended song after every three songs while shuffling playlists and albums.", s.smartShuffle, Player::setSmartShuffle) }
-                    item { SettingsToggle("Continue radio automatically", "Load more recommendations when a radio queue runs low. Listen Together follows the room host.", s.autoRadio) { v -> Stores.settings.update { it.copy(autoRadio = v) } } }
-                    item { SettingsToggle("Skip songs that fail to play", "Try the next song after a playback error. Listen Together follows the room host.", s.autoSkipOnError) { v -> Stores.settings.update { it.copy(autoSkipOnError = v) } } }
-                    item { SettingsToggle("Remember playback queue", "Keep your local queue for the next launch. Listen Together room queues are not restored.", s.persistentQueue) { v -> Stores.settings.update { it.copy(persistentQueue = v) } } }
-                    if (!isMobile) item { PlaybackSettings() }
+                    item {
+                        SettingsGroup("Audio quality") {
+                            SettingsChoice("Audio quality", "Automatic and Add-on / lossless try configured add-ons, then YouTube. High and Low use YouTube only. Applies to the next track; download quality is separate.", s.audioQuality,
+                                listOf("AUTO" to "Automatic", "LOSSLESS" to "Add-on / lossless", "HIGH" to "High (YouTube)", "LOW" to "Low (YouTube)")) { v -> Stores.settings.update { it.copy(audioQuality = v) } }
+                            SettingsToggle("Volume normalization", "Reduce volume differences between tracks. Applies when loading the next track.", s.normalizeVolume) { v -> Stores.settings.update { it.copy(normalizeVolume = v) } }
+                        }
+                    }
+                    item { PlaybackSettings() }
                 }
                 SettingsCategory.SOURCES -> item { MusicSourcesSettings() }
                 SettingsCategory.LYRICS -> {
@@ -278,30 +249,38 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                     }
                     if (!isMobile) item { LyricsSettings() }
                 }
-                SettingsCategory.TOGETHER -> {
-                    item { TogetherServerField(s.ltServerUrl) }
-                    item { SettingsToggle("Automatically approve joins", "Allow incoming requests into rooms you host without asking.", s.ltAutoApproveJoins) { v -> Stores.settings.update { it.copy(ltAutoApproveJoins = v) } } }
-                    item { SettingsToggle("Automatically approve suggestions", "Accept guests' song suggestions in rooms you host.", s.ltAutoApproveSuggestions) { v -> Stores.settings.update { it.copy(ltAutoApproveSuggestions = v) } } }
-                    item { SettingsToggle("Sync room volume", "Share the host's volume with guests and follow room volume updates.", s.ltSyncVolume) { v -> Stores.settings.update { it.copy(ltSyncVolume = v) } } }
+                SettingsCategory.TOGETHER -> item {
+                    SettingsGroup("Room settings") {
+                        SettingsBlock { TogetherServerField(s.ltServerUrl) }
+                        SettingsToggle("Automatically approve joins", "Allow incoming requests into rooms you host without asking.", s.ltAutoApproveJoins) { v -> Stores.settings.update { it.copy(ltAutoApproveJoins = v) } }
+                        SettingsToggle("Automatically approve suggestions", "Accept guests' song suggestions in rooms you host.", s.ltAutoApproveSuggestions) { v -> Stores.settings.update { it.copy(ltAutoApproveSuggestions = v) } }
+                        SettingsToggle("Sync room volume", "Share the host's volume with guests and follow room volume updates.", s.ltSyncVolume) { v -> Stores.settings.update { it.copy(ltSyncVolume = v) } }
+                    }
                 }
-                SettingsCategory.PRIVACY -> {
-                    item { ContentLocaleFields(s.contentLanguage, s.contentCountry) }
-                    item { SettingsToggle("Hide explicit songs", "Filter explicitly marked music from supported browse, search and library views.", s.hideExplicit) { v -> Stores.settings.update { it.copy(hideExplicit = v) } } }
-                    item { SettingsToggle("Use account for browsing", "Use your signed-in account for supported browse requests.", s.useLoginForBrowse) { v -> YouTube.useLoginForBrowse = v; Stores.settings.update { it.copy(useLoginForBrowse = v) } } }
-                    item { HorizontalDivider(Modifier.padding(horizontal = 24.dp)); SectionTitle("Local history") }
-                    item { SettingsToggle("Pause listening history", "Do not record new songs or play counts locally.", s.pauseHistory) { v -> Stores.settings.update { it.copy(pauseHistory = v) } } }
-                    item { SettingsToggle("Pause search history", "Do not save new searches locally.", s.pauseSearchHistory) { v -> Stores.settings.update { it.copy(pauseSearchHistory = v) } } }
-                    item {
-                        FlowRow(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton({ confirm = "history" }, enabled = lib.history.isNotEmpty() || lib.playCounts.isNotEmpty() || lib.listenedMsBySong.isNotEmpty() || lib.listeningByDay.isNotEmpty() || lib.listeningDays.isNotEmpty() || lib.songCatalog.isNotEmpty()) { Text("Clear listening history") }
-                            TextButton({ confirm = "search" }, enabled = lib.searchHistory.isNotEmpty()) { Text("Clear search history") }
+                SettingsCategory.CONTENT -> item {
+                    SettingsGroup("Content preferences") {
+                        SettingsBlock { ContentLocaleFields(s.contentLanguage, s.contentCountry) }
+                        SettingsToggle("Hide explicit songs", "Filter explicitly marked music from supported browse, search and library views.", s.hideExplicit) { v -> Stores.settings.update { it.copy(hideExplicit = v) } }
+                        SettingsToggle("Hide video songs", "Show audio tracks instead of music videos where YouTube supplies video metadata.", s.hideVideoSongs) { v -> Stores.settings.update { it.copy(hideVideoSongs = v) } }
+                        SettingsToggle("Hide YouTube Shorts", "Hide YouTube Shorts playlists, without treating short audio tracks as Shorts.", s.hideYoutubeShorts) { v -> Stores.settings.update { it.copy(hideYoutubeShorts = v) } }
+                        SettingsToggle("Use account for browsing", "Use your signed-in account for supported browse requests.", s.useLoginForBrowse) { v -> YouTube.useLoginForBrowse = v; Stores.settings.update { it.copy(useLoginForBrowse = v) } }
+                    }
+                }
+                SettingsCategory.ALARMS -> item { AlarmSettings() }
+                SettingsCategory.PRIVACY -> item {
+                    SettingsGroup("Local history") {
+                        SettingsToggle("Pause listening history", "Do not record new songs or play counts locally.", s.pauseHistory) { v -> Stores.settings.update { it.copy(pauseHistory = v) } }
+                        SettingsToggle("Pause search history", "Do not save new searches locally.", s.pauseSearchHistory) { v -> Stores.settings.update { it.copy(pauseSearchHistory = v) } }
+                        SettingsBlock {
+                            FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton({ confirm = "history" }, enabled = lib.history.isNotEmpty() || lib.playCounts.isNotEmpty() || lib.listenedMsBySong.isNotEmpty() || lib.listeningByDay.isNotEmpty() || lib.listeningDays.isNotEmpty() || lib.songCatalog.isNotEmpty()) { Text("Clear listening history") }
+                                TextButton({ confirm = "search" }, enabled = lib.searchHistory.isNotEmpty()) { Text("Clear search history") }
+                            }
                         }
                     }
                 }
-                SettingsCategory.DOWNLOADS -> {
-                    item { DownloadsSettings() }
-                    item { HorizontalDivider(Modifier.padding(horizontal = 24.dp)); BackupSettings() }
-                }
+                SettingsCategory.DOWNLOADS -> item { SettingsGroup("Downloads & storage") { SettingsBlock { DownloadsSettings() } } }
+                SettingsCategory.BACKUP -> item { SettingsGroup("Backup & restore") { SettingsBlock { BackupSettings() } } }
                 SettingsCategory.DESKTOP -> {
                     item { SettingsToggle("Minimize to tray", "Keep Utaloom running when you close its window, if a system tray is available.", s.minimizeToTray) { v -> Stores.settings.update { it.copy(minimizeToTray = v) } } }
                     item {
@@ -333,13 +312,13 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
     if (login) CookieLoginDialog { login = false }
     confirm?.let { action ->
         val title = when (action) { "signout" -> "Sign out?"; "search" -> "Clear search history?"; else -> "Clear listening history?" }
-        val message = when (action) { "signout" -> "Remove your saved cookie and account details from this device. Local playlists, likes and downloads are kept."; "search" -> "Remove all locally saved searches?"; else -> "Remove local listening history and play counts? Liked songs and playlists are kept." }
+        val message = when (action) { "signout" -> "Sign out of the active session. Explicitly saved accounts remain available for switching. Remove them from Saved YouTube Music accounts to delete their credentials. Local playlists, likes and downloads are kept."; "search" -> "Remove all locally saved searches?"; else -> "Remove local listening history and play counts? Liked songs and playlists are kept." }
         AlertDialog(onDismissRequest = { confirm = null }, title = { Text(title) }, text = { VScrollBox { Text(message) } },
             confirmButton = { TextButton({
                 when (action) {
                     "signout" -> {
-                        YouTube.cookie = null; YouTube.dataSyncId = null; YouTube.authUser = "0"
-                        Stores.settings.update { it.copy(cookie = null, dataSyncId = null, accountName = null, accountEmail = null, accountAvatar = null, syncAccountLikes = false) }
+                        try { SavedAccounts.signOut(); applySession() }
+                        catch (_: Exception) { youtubeError = "Could not save sign-out. Existing login was kept. Check disk space and permissions, then retry." }
                     }
                     "search" -> Stores.library.update { it.copy(searchHistory = emptyList()) }
                     else -> com.utaloom.data.Library.clearListeningHistory()
@@ -456,7 +435,7 @@ private fun UpdateRow(offline: Boolean) {
     fun Details(modifier: Modifier) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Utaloom ${com.utaloom.platform.Updates.current}", style = MaterialTheme.typography.titleMedium)
-            Text(if (offline) "Offline mode is on. Go online in Downloads & backup to check or download updates." else status ?: "Updates come from GitHub releases.",
+            Text(if (offline) "Offline mode is on. Go online in Downloads & storage to check or download updates." else status ?: "Updates come from GitHub releases.",
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall,
                 color = if (failed && !offline) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }

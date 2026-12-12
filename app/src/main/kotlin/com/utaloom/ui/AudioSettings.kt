@@ -1,16 +1,16 @@
 package com.utaloom.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.utaloom.data.Stores
 import com.utaloom.playback.AudioEffects
@@ -18,6 +18,7 @@ import com.utaloom.playback.Player
 import com.utaloom.together.Connection
 import com.utaloom.together.ListenTogether
 import com.utaloom.together.Role
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -26,293 +27,131 @@ fun AudioSettings() {
     val together by ListenTogether.state.collectAsState()
     val inRoom = (together.connection == Connection.CONNECTED && together.role != Role.NONE) ||
         Player.remoteControlled || Player.hooks != null
-
     val speed = AudioEffects.sanitizeSpeed(settings.playbackSpeed)
     val pitch = AudioEffects.sanitizePitch(settings.playbackPitch)
-    val eqEnabled = settings.equalizerEnabled
     val preamp = AudioEffects.sanitizePreamp(settings.equalizerPreamp)
     val bands = AudioEffects.sanitizeBands(settings.equalizerBands)
-    val preset = settings.equalizerPreset
+    val presets = remember { AudioEffects.presets() }
 
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        // Section: Speed and Pitch
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Playback speed and pitch", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            if (inRoom) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                ) {
-                    Text(
-                        "Speed and pitch adjustments are disabled while connected to a Listen Together room.",
-                        modifier = Modifier.padding(12.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            // Speed slider
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Speed", style = MaterialTheme.typography.bodyMedium)
-                        Text(String.format(java.util.Locale.US, "%.2fx", speed), style = MaterialTheme.typography.labelMedium)
-                    }
-                    Slider(
-                        value = speed,
-                        onValueChange = { newSpeed ->
-                            if (!inRoom) {
-                                Player.setSpeed(AudioEffects.sanitizeSpeed(newSpeed))
-                            }
-                        },
-                        valueRange = 0.5f..2.0f,
-                        enabled = !inRoom,
-                    )
-                }
-                if (!inRoom && speed != 1f) {
-                    IconButton(onClick = { Player.setSpeed(1f) }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Reset speed")
-                    }
-                }
-            }
-
-            // Pitch slider
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Pitch", style = MaterialTheme.typography.bodyMedium)
-                        val pitchText = when {
-                            pitch > 0 -> "+$pitch semitones"
-                            pitch < 0 -> "$pitch semitones"
-                            else -> "Natural (0)"
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsGroup("Playback speed and pitch") {
+            SettingsBlock {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (inRoom) Text("Speed and pitch adjustments are disabled while connected to a Listen Together room.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Speed: ${String.format(Locale.US, "%.2fx", speed)}", style = MaterialTheme.typography.titleMedium)
+                            Slider(speed, { if (!inRoom) Player.setSpeed(AudioEffects.sanitizeSpeed(it)) },
+                                Modifier.semantics { contentDescription = "Playback speed" }, valueRange = 0.5f..2f, enabled = !inRoom)
                         }
-                        Text(pitchText, style = MaterialTheme.typography.labelMedium)
+                        if (!inRoom && speed != 1f) IconButton({ Player.setSpeed(1f) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+                            Icon(Icons.Default.Refresh, "Reset speed")
+                        }
                     }
-                    Slider(
-                        value = pitch.toFloat(),
-                        onValueChange = { newPitch ->
-                            if (!inRoom) {
-                                Player.setPitch(AudioEffects.sanitizePitch(newPitch.roundToInt()))
-                            }
-                        },
-                        valueRange = -12f..12f,
-                        steps = 23,
-                        enabled = !inRoom,
-                    )
-                }
-                if (!inRoom && pitch != 0) {
-                    IconButton(onClick = { Player.setPitch(0) }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Reset pitch")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            val label = when { pitch > 0 -> "+$pitch semitones"; pitch < 0 -> "$pitch semitones"; else -> "Natural (0)" }
+                            Text("Pitch: $label", style = MaterialTheme.typography.titleMedium)
+                            Slider(pitch.toFloat(), { if (!inRoom) Player.setPitch(AudioEffects.sanitizePitch(it.roundToInt())) },
+                                Modifier.semantics { contentDescription = "Playback pitch" }, valueRange = -12f..12f, steps = 23, enabled = !inRoom)
+                        }
+                        if (!inRoom && pitch != 0) IconButton({ Player.setPitch(0) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+                            Icon(Icons.Default.Refresh, "Reset pitch")
+                        }
                     }
                 }
             }
         }
-
-        HorizontalDivider(Modifier.padding(horizontal = 24.dp))
-
-        // Section: Transitions (Crossfade, Gapless, Skip Silence)
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Track transitions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            if (inRoom) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                ) {
-                    Text(
-                        "Crossfade, gapless playback, and silence skipping are automatically bypassed in Listen Together rooms to preserve synchronization.",
-                        modifier = Modifier.padding(12.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        SettingsGroup("Track transitions") {
+            if (inRoom) SettingsBlock {
+                Text("Crossfade, gapless playback, and silence skipping are bypassed in Listen Together rooms to preserve synchronization.",
+                    Modifier.padding(20.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            SettingsBlock {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Crossfade: ${if (settings.crossfadeSeconds > 0) "${settings.crossfadeSeconds}s" else "Off"}", style = MaterialTheme.typography.titleMedium)
+                    Text("Fade out the current track while fading in the next.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(settings.crossfadeSeconds.coerceIn(0, 12).toFloat(),
+                        { value -> if (!inRoom) Stores.settings.update { it.copy(crossfadeSeconds = value.roundToInt().coerceIn(0, 12)) } },
+                        Modifier.semantics { contentDescription = "Crossfade duration" }, valueRange = 0f..12f, steps = 11, enabled = !inRoom)
                 }
             }
-
-            // Crossfade
-            Column(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Crossfade", style = MaterialTheme.typography.bodyMedium)
-                        Text("Smoothly fade out the current track while fading in the next.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text(if (settings.crossfadeSeconds > 0) "${settings.crossfadeSeconds}s" else "Off", style = MaterialTheme.typography.labelMedium)
-                }
-                Slider(
-                    value = settings.crossfadeSeconds.coerceIn(0, 12).toFloat(),
-                    onValueChange = { v ->
-                        val secs = v.roundToInt().coerceIn(0, 12)
-                        Stores.settings.update { it.copy(crossfadeSeconds = secs) }
-                    },
-                    valueRange = 0f..12f,
-                    steps = 11,
-                    enabled = !inRoom,
-                )
+            SettingsToggle("Gapless playback", "Preload the next track to reduce gaps between songs.", settings.gaplessPlayback, enabled = !inRoom) { value ->
+                Stores.settings.update { it.copy(gaplessPlayback = value) }
             }
-
-            // Gapless
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Gapless playback", style = MaterialTheme.typography.bodyMedium)
-                    Text("Preload the next track to reduce gaps between songs.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(
-                    checked = settings.gaplessPlayback,
-                    onCheckedChange = { v -> Stores.settings.update { it.copy(gaplessPlayback = v) } },
-                    enabled = !inRoom,
-                )
-            }
-
-            // Skip silence
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Skip silence", style = MaterialTheme.typography.bodyMedium)
-                    Text("Learn quiet intervals in downloaded audio and skip them on replay. Streaming is not scanned.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(
-                    checked = settings.skipSilence,
-                    onCheckedChange = { v -> Stores.settings.update { it.copy(skipSilence = v) } },
-                    enabled = !inRoom,
-                )
+            SettingsToggle("Skip silence", "Learn quiet intervals in downloaded audio and skip them on replay. Streaming is not scanned.", settings.skipSilence, enabled = !inRoom) { value ->
+                Stores.settings.update { it.copy(skipSilence = value) }
             }
         }
-
-        HorizontalDivider(Modifier.padding(horizontal = 24.dp))
-
-        // Section: Equalizer
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("Equalizer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("Shape frequency balance with preamp and 10-band controls.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(
-                    checked = eqEnabled,
-                    onCheckedChange = { enabled ->
-                        Stores.settings.update { it.copy(equalizerEnabled = enabled) }
-                        Player.updateAudioEffects()
-                    },
-                )
+        SettingsGroup("Equalizer") {
+            SettingsToggle("Equalizer", "Shape frequency balance with preamp and 10-band controls.", settings.equalizerEnabled) { enabled ->
+                Stores.settings.update { it.copy(equalizerEnabled = enabled) }
+                Player.updateAudioEffects()
             }
-
-            AnimatedVisibility(visible = eqEnabled) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Preset selector
-                    var menuExpanded by remember { mutableStateOf(false) }
-                    val presets = remember { AudioEffects.presets() }
-
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Preset", style = MaterialTheme.typography.bodyMedium)
-                        Box {
-                            OutlinedButton(onClick = { menuExpanded = true }) {
-                                Text(preset)
-                                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
-                            }
-                            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                presets.forEach { p ->
-                                    DropdownMenuItem(
-                                        text = { Text(p.name) },
-                                        onClick = {
-                                            menuExpanded = false
-                                            Stores.settings.update {
-                                                it.copy(
-                                                    equalizerPreset = p.name,
-                                                    equalizerPreamp = p.preamp,
-                                                    equalizerBands = p.bands,
-                                                )
-                                            }
-                                            Player.updateAudioEffects()
-                                        },
-                                    )
-                                }
-                                if (presets.none { it.name == "Custom" }) {
-                                    DropdownMenuItem(
-                                        text = { Text("Custom") },
-                                        onClick = {
-                                            menuExpanded = false
-                                            Stores.settings.update { it.copy(equalizerPreset = "Custom") }
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Preamp slider
-                    Column(Modifier.fillMaxWidth()) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Preamp", style = MaterialTheme.typography.bodyMedium)
-                            Text(String.format(java.util.Locale.US, "%+.1f dB", preamp), style = MaterialTheme.typography.labelMedium)
-                        }
-                        Slider(
-                            value = preamp,
-                            onValueChange = { newPreamp ->
-                                val bounded = AudioEffects.sanitizePreamp(newPreamp)
-                                Stores.settings.update { it.copy(equalizerPreamp = bounded, equalizerPreset = "Custom") }
-                                Player.updateAudioEffects()
-                            },
-                            valueRange = -20f..20f,
-                        )
-                    }
-
-                    // 10 bands
-                    val freqs = AudioEffects.bandFreqs
-                    Text("Bands", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (i in 0 until 10) {
-                            val freqLabel = formatBandFreq(freqs.getOrNull(i) ?: 0f)
-                            val gain = bands.getOrNull(i) ?: 0f
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(freqLabel, Modifier.width(60.dp), style = MaterialTheme.typography.labelSmall)
-                                Slider(
-                                    modifier = Modifier.weight(1f),
-                                    value = gain,
-                                    onValueChange = { newGain ->
-                                        val bounded = AudioEffects.sanitizePreamp(newGain)
-                                        val newBands = bands.toMutableList()
-                                        while (newBands.size < 10) newBands.add(0f)
-                                        newBands[i] = bounded
-                                        Stores.settings.update {
-                                            it.copy(
-                                                equalizerBands = newBands,
-                                                equalizerPreset = "Custom",
-                                            )
-                                        }
-                                        Player.updateAudioEffects()
-                                    },
-                                    valueRange = -20f..20f,
-                                )
-                                Text(
-                                    String.format(java.util.Locale.US, "%+.1f dB", gain),
-                                    Modifier.width(65.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
-                        }
-                    }
-
-                    // Reset EQ button
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = {
-                            val flat = presets.firstOrNull { it.name == "Flat" }
-                            val flatBands = flat?.bands ?: List(10) { 0f }
-                            val flatPreamp = flat?.preamp ?: 0f
-                            Stores.settings.update {
-                                it.copy(
-                                    equalizerPreset = "Flat",
-                                    equalizerPreamp = flatPreamp,
-                                    equalizerBands = flatBands,
-                                )
-                            }
+            if (settings.equalizerEnabled) {
+                SettingsChoice("Preset", "Select a native audio preset or adjust the bands below.", settings.equalizerPreset,
+                    presets.map { it.name to it.name } + listOf("Custom" to "Custom")) { name ->
+                    val preset = presets.firstOrNull { it.name == name }
+                    Stores.settings.update { it.copy(equalizerPreset = name, equalizerPreamp = preset?.preamp ?: it.equalizerPreamp,
+                        equalizerBands = preset?.bands ?: it.equalizerBands) }
+                    Player.updateAudioEffects()
+                }
+                SettingsBlock {
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Preamp: ${String.format(Locale.US, "%+.1f dB", preamp)}", style = MaterialTheme.typography.titleMedium)
+                        Slider(preamp, { value ->
+                            Stores.settings.update { it.copy(equalizerPreamp = AudioEffects.sanitizePreamp(value), equalizerPreset = "Custom") }
                             Player.updateAudioEffects()
-                        }) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
+                        }, Modifier.semantics { contentDescription = "Equalizer preamp" }, valueRange = -20f..20f)
+                    }
+                }
+                SettingsBlock {
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        repeat(10) { index ->
+                            val frequency = formatBandFreq(AudioEffects.bandFreqs.getOrNull(index) ?: 0f)
+                            val gain = bands.getOrNull(index) ?: 0f
+                            Column {
+                                Text("$frequency: ${String.format(Locale.US, "%+.1f dB", gain)}", style = MaterialTheme.typography.bodyLarge)
+                                Slider(gain, { value ->
+                                    val updated = bands.toMutableList().apply {
+                                        while (size < 10) add(0f)
+                                        this[index] = AudioEffects.sanitizePreamp(value)
+                                    }
+                                    Stores.settings.update { it.copy(equalizerBands = updated, equalizerPreset = "Custom") }
+                                    Player.updateAudioEffects()
+                                }, Modifier.semantics { contentDescription = "Equalizer $frequency" }, valueRange = -20f..20f)
+                            }
+                        }
+                        TextButton({
+                            val flat = presets.firstOrNull { it.name == "Flat" }
+                            Stores.settings.update { it.copy(equalizerPreset = "Flat", equalizerPreamp = flat?.preamp ?: 0f, equalizerBands = flat?.bands ?: List(10) { 0f }) }
+                            Player.updateAudioEffects()
+                        }, Modifier.align(Alignment.End).pointerHoverIcon(PointerIcon.Hand)) {
+                            Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text("Reset Equalizer")
                         }
                     }
                 }
+            }
+        }
+        SettingsGroup("Queue") {
+            SettingsToggle("Remember playback queue", "Keep your local queue for the next launch. Listen Together room queues are not restored.", settings.persistentQueue) { value ->
+                Stores.settings.update { it.copy(persistentQueue = value) }
+            }
+            SettingsToggle("Keep shuffle across queues", "Keep shuffle on when starting a different playlist or album.", settings.persistentShuffleAcrossQueues) { value ->
+                Stores.settings.update { it.copy(persistentShuffleAcrossQueues = value) }
+            }
+            SettingsToggle("Remember shuffle and repeat", "Restore shuffle and repeat with your saved local queue after restarting. Requires Remember playback queue.", settings.rememberShuffleAndRepeat) { value ->
+                Stores.settings.update { it.copy(rememberShuffleAndRepeat = value) }
+            }
+            SettingsToggle("Smart shuffle", "Mix a recommended song after every three songs while shuffling playlists and albums.", settings.smartShuffle, onChange = Player::setSmartShuffle)
+            SettingsToggle("Continue radio automatically", "Load more recommendations when a radio queue runs low. Listen Together follows the room host.", settings.autoRadio) { value ->
+                Stores.settings.update { it.copy(autoRadio = value) }
+            }
+            SettingsToggle("Skip songs that fail to play", "Try the next song after a playback error. Listen Together follows the room host.", settings.autoSkipOnError) { value ->
+                Stores.settings.update { it.copy(autoSkipOnError = value) }
             }
         }
     }

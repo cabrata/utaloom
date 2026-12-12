@@ -9,6 +9,8 @@ sealed interface Screen {
     data object Library : Screen
     data object Together : Screen
     data object Settings : Screen
+    data class SettingsPage(val category: String) : Screen
+    data object Recognition : Screen
     data object Stats : Screen
     data object Statistics : Screen
     data object Encore : Screen

@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -12,7 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.heading
@@ -89,7 +90,7 @@ internal fun downloadedSongs(lib: LibraryState): List<Song> {
 }
 
 private fun visibleSongs(songs: List<Song>, query: String, sort: String, hideExplicit: Boolean): List<Song> {
-    val filtered = songs.filter { (!hideExplicit || !it.explicit) && (query.isBlank() || "${it.title} ${it.artistText} ${it.album.orEmpty()}".contains(query.trim(), true)) }
+    val filtered = songs.filterContent(Stores.settings.value.copy(hideExplicit = hideExplicit)).filter { (query.isBlank() || "${it.title} ${it.artistText} ${it.album.orEmpty()}".contains(query.trim(), true)) }
     return when (sort) {
         "Title" -> filtered.sortedBy { it.title.lowercase(Locale.ROOT) }
         "Artist" -> filtered.sortedWith(compareBy<Song> { it.artistText.lowercase(Locale.ROOT) }.thenBy { it.title.lowercase(Locale.ROOT) })
@@ -190,9 +191,11 @@ fun LibraryScreen() {
     @Composable
     fun LibraryActions() {
         if (glass) {
-            val createInteraction = rememberControlInteraction()
-            Button({ create = true }, Modifier.desktopControl(createInteraction), shape = GlassButtonShape, interactionSource = createInteraction) {
-                Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("New playlist")
+            if (filter == "Playlists" || filter == "Local playlists" || filter == "Saved playlists") {
+                val createInteraction = rememberControlInteraction()
+                Button({ create = true }, Modifier.desktopControl(createInteraction), shape = GlassButtonShape, interactionSource = createInteraction) {
+                    Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("New playlist")
+                }
             }
             var open by remember { mutableStateOf(false) }
             val importInteraction = rememberControlInteraction()
@@ -209,88 +212,98 @@ fun LibraryScreen() {
                 }
             }
         } else {
-            TextButton({ create = true }) { Text("New playlist") }
-            TextButton({ importJson() }, enabled = !fileBusy) { Text(if (fileBusy) "Importing…" else "Import JSON") }
-            TextButton({ fileImport = true }, enabled = !fileBusy) { Text("Import Spotify CSV / M3U") }
-            TextButton({ linkImport = true }, enabled = !settings.offlineMode) { Text(if (importing != null) "Importing…" else "Import from Spotify / YT Music") }
+            var open by remember { mutableStateOf(false) }
+            Box {
+                OutlinedButton({ open = true }, enabled = !fileBusy) { Text(if (fileBusy) "Importing…" else "Import playlist"); Icon(Icons.Default.ArrowDropDown, null) }
+                DropdownMenu(open, { open = false }) {
+                    DropdownMenuItem({ Text("Utaloom JSON") }, { open = false; importJson() })
+                    DropdownMenuItem({ Text("Spotify CSV / M3U") }, { open = false; fileImport = true })
+                    DropdownMenuItem({ Text(if (settings.offlineMode) "Spotify / YT Music link (online only)" else "Spotify / YT Music link") },
+                        { open = false; linkImport = true }, enabled = !settings.offlineMode)
+                }
+            }
+            if (filter != "All") TextButton({ create = true }) { Text("New playlist") }
         }
     }
+    fun openCollection(value: String) { filter = value; query = "" }
     @Composable
     fun Header() {
-        if (glass) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    if (maxWidth < 620.dp * LocalDensity.current.fontScale || account) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Your library", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
-                            if (!account) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { LibraryActions() }
-                        }
-                    } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Your library", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f).semantics { heading() })
-                        LibraryActions()
-                    }
-                }
-                Text(if (account) "Your saved YouTube Music collections." else "Playlists and music you keep close.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!account && filter != "All") {
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val interaction = rememberControlInteraction()
+                IconButton({ openCollection("All") }, Modifier.desktopControl(interaction), interactionSource = interaction) { Icon(Icons.Default.ArrowBack, "Back to library") }
+                Text(when (filter) { "Saved albums" -> "Albums"; "Saved artists" -> "Artists"; else -> filter },
+                    Modifier.weight(1f).padding(start = 4.dp).semantics { heading() }, style = MaterialTheme.typography.headlineMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        } else BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (!account && maxWidth < 600.dp * LocalDensity.current.fontScale) {
-                Column {
-                    SectionTitle("Your library")
-                    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { LibraryActions() }
-                }
-            } else SectionTitle("Your library", action = if (account) null else ({ LibraryActions() }))
         }
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            FilterChip(!account, { account = false }, { Text("On this device") }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
-            FilterChip(account, { account = true }, { Text("YouTube account") }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
+        // Shell owns the page title. Keep account and import controls compact above Android's folder list.
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = if (glass) 16.dp else 24.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val localInteraction = rememberControlInteraction()
+            FilterChip(!account, { account = false }, { Text("On this device") }, modifier = Modifier.desktopControl(localInteraction), interactionSource = localInteraction)
+            val accountInteraction = rememberControlInteraction()
+            FilterChip(account, { account = true }, { Text("YouTube account") }, modifier = Modifier.desktopControl(accountInteraction), interactionSource = accountInteraction)
+            if (!account) LibraryActions()
         }
     }
     if (account) AccountLibrary(Modifier.fillMaxSize(), header = { Header() })
     else VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item { Header() }
-        item {
-            if (glass) GlassLibraryLinks(lib)
-            else FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ Nav.go(Screen.SongList("Liked songs", "liked")) }) { Text("Liked (${lib.liked.size})") }
-                OutlinedButton({ Nav.go(Screen.SongList("Listening history", "history")) }) { Text("History (${lib.history.size})") }
-                OutlinedButton({ Nav.go(Screen.SongList("Downloads", "downloads")) }) { Text("Downloads (${lib.downloaded.size})") }
-                TextButton({ Nav.go(Screen.SongList("Most played", "top")) }) { Text("Most played") }
-                TextButton({ Nav.go(Screen.Statistics) }) { Text("Statistics") }
+        if (filter == "All") {
+            item { AndroidLibraryLinks(::openCollection) }
+            item {
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton({ Nav.go(Screen.SongList("Liked songs", "liked")) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Liked songs") }
+                    TextButton({ Nav.go(Screen.SongList("Most played", "top")) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Most played") }
+                    TextButton({ Nav.go(Screen.Statistics) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Statistics") }
+                    TextButton({ Nav.go(Screen.Encore) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Listening recap") }
+                }
             }
-        }
-        item {
-            Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LibrarySelect(filter, listOf("All", "Local playlists", "Saved albums", "Saved artists", "Saved playlists")) { filter = it }
+            item { AndroidPlaylistShelf(lib.playlists.asReversed(), lib.savedPlaylists, settings.hideExplicit, { create = true }, { openCollection("Playlists") }) }
+            if (lib.savedAlbums.isNotEmpty()) item { AndroidSavedLibraryShelf("Albums", "album", lib.savedAlbums) { openCollection("Saved albums") } }
+            if (lib.savedArtists.isNotEmpty()) item { AndroidSavedLibraryShelf("Artists", "artist", lib.savedArtists) { openCollection("Saved artists") } }
+        } else {
+            if (!glass) item {
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ Nav.go(Screen.SongList("Songs", "library")) }) { Text("Songs") }
+                    OutlinedButton({ Nav.go(Screen.SongList("Liked songs", "liked")) }) { Text("Liked (${lib.liked.size})") }
+                    OutlinedButton({ Nav.go(Screen.SongList("Listening history", "history")) }) { Text("History (${lib.history.size})") }
+                    OutlinedButton({ Nav.go(Screen.SongList("Downloads", "downloads")) }) { Text("Downloads (${lib.downloaded.size})") }
+                    TextButton({ Nav.go(Screen.SongList("Most played", "top")) }) { Text("Most played") }
+                    TextButton({ Nav.go(Screen.Statistics) }) { Text("Statistics") }
+                }
             }
-        }
-        item { LibrarySearch(query, { query = it }, sort, { sort = it }, listOf("Recent first", "Title")) }
-        val match: (String) -> Boolean = { query.isBlank() || it.contains(query.trim(), true) }
-        val local = lib.playlists.filter { match(it.name) }.let { if (sort == "Title") it.sortedBy { p -> p.name.lowercase(Locale.ROOT) } else it.reversed() }
-        if (filter == "All" || filter == "Local playlists") {
-            if (glass && filter == "All") {
-                item { GlassPlaylistShelf(local, query.isNotBlank(), { create = true }, { filter = "Local playlists" }) }
-            } else {
-                item { SectionTitle("Local playlists") }
-                if (local.isEmpty()) item { Text(if (query.isBlank()) "No playlists here. Create one or import a JSON file." else "No playlists match your search.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item {
+                Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibrarySelect(filter, listOf("All", "Playlists", "Local playlists", "Saved albums", "Saved artists", "Saved playlists"), ::openCollection)
+                }
+            }
+            item { LibrarySearch(query, { query = it }, sort, { sort = it }, listOf("Recent first", "Title")) }
+            if (filter == "All" || filter == "Playlists" || filter == "Local playlists") {
+                val local = libraryLocalPlaylists(lib.playlists, query, sort)
+                if (!glass || filter != "Local playlists") item { SectionTitle("Local playlists") }
+                if (local.isEmpty()) item { Text(if (query.isBlank()) "No playlists here. Create one or import a playlist." else "No playlists match your search.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(local, key = { "local-${it.id}" }) { p ->
                     val interaction = rememberControlInteraction()
                     Surface(onClick = { Nav.go(Screen.LocalPlaylist(p.id)) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).desktopControl(interaction),
                         shape = RoundedCornerShape(10.dp), color = Color.Transparent, interactionSource = interaction) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Thumb(p.songs.firstOrNull()?.thumbnail, 56.dp)
+                            Thumb(p.songs.firstOrNull { !settings.hideExplicit || !it.explicit }?.thumbnail, 56.dp)
                             Column(Modifier.weight(1f)) { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${p.songs.size} songs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             Icon(Icons.Default.ChevronRight, null)
                         }
                     }
                 }
             }
-        }
-        listOf(Triple("Saved albums", "album", lib.savedAlbums), Triple("Saved artists", "artist", lib.savedArtists), Triple("Saved playlists", "playlist", lib.savedPlaylists)).forEach { (title, kind, refs) ->
-            if (filter == "All" || filter == title) {
-                val shown = refs.filter { match("${it.title} ${it.subtitle.orEmpty()}") }.let { if (sort == "Title") it.sortedBy { r -> r.title.lowercase(Locale.ROOT) } else it }
-                item { SectionTitle(title) }
-                if (shown.isEmpty()) item { Text("Nothing saved yet.", Modifier.padding(horizontal = 24.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                items(shown, key = { "$kind-${it.id}" }) { SavedLibraryRow(kind, it) }
+            listOf(Triple("Saved albums", "album", lib.savedAlbums), Triple("Saved artists", "artist", lib.savedArtists), Triple("Saved playlists", "playlist", lib.savedPlaylists)).forEach { (title, kind, refs) ->
+                if (filter == "All" || filter == title || (filter == "Playlists" && kind == "playlist")) {
+                    val shown = librarySavedRefs(refs, query, sort)
+                    if (!glass || filter != title) item { SectionTitle(title) }
+                    if (shown.isEmpty()) item { Text(if (query.isBlank()) "Nothing saved yet. Save $kind collections while browsing YouTube Music." else "No saved collections match your search.",
+                        Modifier.padding(horizontal = 24.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    items(shown, key = { "$kind-${it.id}" }) { SavedLibraryRow(kind, it) }
+                }
             }
         }
     }
@@ -304,83 +317,10 @@ fun LibraryScreen() {
     message?.let { msg -> AlertDialog(onDismissRequest = { message = null }, text = { Text(msg) }, confirmButton = { TextButton({ message = null }) { Text("OK") } }) }
 }
 
-// Plain collection links keep daily actions separate from artwork-led playlists.
-@Composable
-private fun GlassLibraryLinks(lib: LibraryState) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
-        val wide = maxWidth >= 720.dp * LocalDensity.current.fontScale
-        @Composable
-        fun Links(modifier: Modifier = Modifier) {
-            GlassLibraryLink("Downloads", "${lib.downloaded.size}", Icons.Default.Download, modifier) { Nav.go(Screen.SongList("Downloads", "downloads")) }
-            GlassLibraryLink("Liked songs", "${lib.liked.size}", Icons.Default.FavoriteBorder, modifier) { Nav.go(Screen.SongList("Liked songs", "liked")) }
-            GlassLibraryLink("History", "${lib.history.size}", Icons.Default.History, modifier) { Nav.go(Screen.SongList("Listening history", "history")) }
-        }
-        Column {
-            if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Links(Modifier.weight(1f)) }
-            else Column { Links(Modifier.fillMaxWidth()); HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton({ Nav.go(Screen.SongList("Most played", "top")) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Most played") }
-                TextButton({ Nav.go(Screen.Statistics) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Statistics") }
-                TextButton({ Nav.go(Screen.Encore) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Listening recap") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GlassLibraryLink(title: String, count: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    val interaction = rememberControlInteraction()
-    TextButton(onClick, modifier.heightIn(min = 60.dp).desktopControl(interaction), shape = RoundedCornerShape(10.dp),
-        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface), interactionSource = interaction,
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)) {
-        Icon(icon, null, Modifier.size(24.dp))
-        Spacer(Modifier.width(12.dp))
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(count, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Icon(Icons.Default.ChevronRight, null, Modifier.size(20.dp))
-    }
-}
-
-@Composable
-private fun GlassPlaylistShelf(playlists: List<LocalPlaylist>, filtered: Boolean, onCreate: () -> Unit, onShowAll: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 24.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Local playlists", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-            if (playlists.isNotEmpty()) TextButton(onShowAll, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Show all (${playlists.size})") }
-        }
-        if (playlists.isEmpty()) Text(if (filtered) "No playlists match your search." else "Make a playlist or import one you already love.",
-            Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        HScrollRow(PaddingValues(horizontal = 24.dp), Arrangement.spacedBy(16.dp)) {
-            item(key = "create-local-playlist") {
-                val interaction = rememberControlInteraction()
-                OutlinedButton(onCreate, Modifier.width(152.dp).height(206.dp).desktopControl(interaction), shape = RoundedCornerShape(12.dp),
-                    interactionSource = interaction, contentPadding = PaddingValues(12.dp)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Icon(Icons.Default.Add, null, Modifier.size(32.dp)); Text("New playlist", maxLines = 2)
-                    }
-                }
-            }
-            items(playlists.take(12), key = { "shelf-local-${it.id}" }) { playlist ->
-                val interaction = rememberControlInteraction()
-                Surface(onClick = { Nav.go(Screen.LocalPlaylist(playlist.id)) }, modifier = Modifier.width(152.dp).desktopControl(interaction),
-                    shape = RoundedCornerShape(12.dp), color = Color.Transparent, interactionSource = interaction) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Thumb(playlist.songs.firstOrNull()?.thumbnail, 152.dp, RoundedCornerShape(12.dp))
-                        Text(playlist.name, Modifier.padding(horizontal = 2.dp), style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${playlist.songs.size} songs", Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun SavedLibraryRow(kind: String, ref: SavedRef) {
     val interaction = rememberControlInteraction()
-    Surface(onClick = { Nav.go(when (kind) { "album" -> Screen.Album(ref.id); "artist" -> Screen.Artist(ref.id); else -> Screen.Playlist(ref.playlistId ?: ref.id) }) },
+    Surface(onClick = { Nav.go(savedLibraryDestination(kind, ref)) },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).desktopControl(interaction), shape = RoundedCornerShape(10.dp),
         color = Color.Transparent, interactionSource = interaction) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -421,7 +361,7 @@ private fun AccountLibrary(modifier: Modifier, header: @Composable () -> Unit) {
         catch (_: Exception) { error = "Could not load your account library. Check your connection or sign in again." }
         finally { busy = false }
     }
-    val shown = entries.filter { (!settings.hideExplicit || !it.explicit) && (query.isBlank() || "${it.title} ${it.subtitle()}".contains(query.trim(), true)) }
+    val shown = entries.filterContent(settings).filter { (query.isBlank() || "${it.title} ${it.subtitle()}".contains(query.trim(), true)) }
         .let { if (sort == "Title") it.sortedBy { item -> item.title.lowercase(Locale.ROOT) } else it }
     val songs = shown.filterIsInstance<SongItem>().map { it.toSong() }
     VScrollColumn(modifier, contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -474,6 +414,7 @@ fun SongListScreen(title: String, kind: String) {
     var sort by remember(kind) { mutableStateOf("Original order") }
     var clear by remember { mutableStateOf(false) }
     val source = when (kind) {
+        "library" -> libraryCollectionSongs(lib)
         "liked" -> lib.liked
         "history" -> lib.history
         "downloads" -> downloadedSongs(lib)

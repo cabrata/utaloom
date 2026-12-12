@@ -30,14 +30,16 @@ import com.utaloom.platform.positionDynamicIsland
 fun main() = runApp(exitProcessOnExit = true)
 
 internal fun runApp(exitProcessOnExit: Boolean) {
+    com.utaloom.ui.configureImageLoader()
     applySession()
     val vlcError = NativeLibs.discoverVlc()
     if (vlcError == null) Player.init() else System.err.println(vlcError)
     Scrobbling.start()
     DiscordPresence.start()
+    com.utaloom.playback.MusicAlarms.start()
     Runtime.getRuntime().addShutdownHook(Thread {
         PlaylistImports.cancel(); AccountSync.stop(); GlobalHotkeys.stop(); Scrobbling.stop(); DiscordPresence.stop()
-        Mpris.stop(); Player.release(); Stores.flushAll()
+        com.utaloom.playback.MusicAlarms.stop(); Mpris.stop(); Player.release(); Stores.flushAll()
     })
     application(exitProcessOnExit = exitProcessOnExit) {
         var visible by remember { mutableStateOf(true) }
@@ -127,7 +129,7 @@ internal fun runApp(exitProcessOnExit: Boolean) {
             PlaylistImports.cancel(); AccountSync.stop(); ListenTogether.leaveRoom(); GlobalHotkeys.stop(); Scrobbling.stop()
             DiscordPresence.stop(); DesktopWindows.closeMini()
             DesktopWindows.closeIsland()
-            Mpris.stop(); Player.release(); Stores.flushAll(); exitApplication()
+            com.utaloom.playback.MusicAlarms.stop(); Mpris.stop(); Player.release(); Stores.flushAll(); exitApplication()
         }
         DisposableEffect(Unit) {
             Mpris.start(

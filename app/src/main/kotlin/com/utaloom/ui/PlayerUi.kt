@@ -150,20 +150,26 @@ private fun isGuest(): Boolean = ListenTogether.state.collectAsState().value.rol
 
 /** Seek slider that only commits on release so dragging doesn't spam seeks. */
 @Composable
-private fun SeekBar(s: PlayerState, enabled: Boolean, modifier: Modifier = Modifier, compact: Boolean = false) {
+internal fun SeekBar(s: PlayerState, enabled: Boolean, modifier: Modifier = Modifier, compact: Boolean = false, expanded: Boolean = false) {
     var dragging by remember(s.current?.id) { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     val dur = s.durationMs.coerceAtLeast(1)
     val value = if (dragging) dragValue else (s.positionMs.toFloat() / dur).coerceIn(0f, 1f)
     Column(modifier) {
-        Slider(
+        if (expanded) PlayerProgressSlider(
+            value = value,
+            onValueChange = { dragging = true; dragValue = it },
+            onValueChangeFinished = { if (enabled && !Player.remoteControlled) Player.seekTo((dragValue * dur).toLong()); dragging = false },
+            enabled = enabled && s.current != null && s.durationMs > 0,
+            glass = isUtaloomGlass,
+        ) else Slider(
             value = value,
             onValueChange = { dragging = true; dragValue = it },
             onValueChangeFinished = { if (enabled && !Player.remoteControlled) Player.seekTo((dragValue * dur).toLong()); dragging = false },
             enabled = enabled && s.current != null && s.durationMs > 0,
             modifier = Modifier.height(if (compact) 48.dp else 24.dp).semantics { contentDescription = "Playback position" },
         )
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(formatTime(if (dragging) (dragValue * dur).toLong() else s.positionMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
             AudioQualityButton(s)
@@ -203,17 +209,17 @@ private fun Transport(s: PlayerState, guest: Boolean, big: Boolean, compact: Boo
 }
 
 @Composable
-private fun LikeButton(song: Song) {
+internal fun LikeButton(song: Song, tint: Color? = null) {
     val lib by Stores.library.state.collectAsState()
     val liked = lib.liked.any { it.id == song.id }
-    IconButton({ Library.toggleLike(song) }) {
+    IconButton({ Library.toggleLike(song) }, Modifier.size(48.dp)) {
         Icon(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (liked) "Unlike" else "Like",
-            tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            tint = tint ?: if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun DownloadButton(song: Song) {
+internal fun DownloadButton(song: Song) {
     val progress by Downloads.progress.collectAsState()
     val settings by Stores.settings.state.collectAsState()
     val lib by Stores.library.state.collectAsState()
@@ -232,7 +238,7 @@ private fun DownloadButton(song: Song) {
 }
 
 @Composable
-private fun AudioQualityButton(s: PlayerState) {
+internal fun AudioQualityButton(s: PlayerState) {
     val settings by Stores.settings.state.collectAsState()
     var open by remember { mutableStateOf(false) }
     if (open) AudioPipelineDialog(s.audioQuality, { open = false }, loading = s.isBuffering, error = s.error,
@@ -263,7 +269,8 @@ private fun VolumeControl(s: PlayerState) {
 }
 
 @Composable
-private fun SleepTimerButton(s: PlayerState, guest: Boolean) {
+internal fun SleepTimerButton(s: PlayerState, guest: Boolean, showRemaining: Boolean = true) {
+    val settings by Stores.settings.state.collectAsState()
     var open by remember { mutableStateOf(false) }
     val remaining by produceState<Long?>(null, s.sleepTimerEndsAt) {
         while (true) {
@@ -272,24 +279,53 @@ private fun SleepTimerButton(s: PlayerState, guest: Boolean) {
             delay(1000)
         }
     }
-    Box {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ open = true }, enabled = !guest || s.sleepTimerEndsAt != null) {
-                Icon(Icons.Default.Bedtime, "Sleep timer", tint = if (s.sleepTimerEndsAt != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            remaining?.let { Text(formatTime(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+    val active = s.sleepTimerEndsAt != null || s.sleepTimerWaitingForTrackEnd
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton({ open = true }, enabled = !guest || active, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Default.Bedtime, "Sleep timer", tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        DropdownMenu(open, { open = false }) {
-            if (!guest) listOf(5, 10, 15, 30, 45, 60, 90).forEach { m ->
-                MenuItem("$m minutes", Icons.Default.Bedtime) { Player.setSleepTimer(m); open = false }
-            }
-            if (s.sleepTimerEndsAt != null) MenuItem("Cancel timer", Icons.Default.Close) { Player.setSleepTimer(null); open = false }
+        if (showRemaining) {
+            if (s.sleepTimerWaitingForTrackEnd) Text("After this song", style = MaterialTheme.typography.labelSmall)
+            else remaining?.let { Text(formatTime(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
         }
     }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("Sleep timer") },
+        text = {
+            VScrollBox(Modifier.heightIn(max = 400.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (s.sleepTimerWaitingForTrackEnd) Text("Playback stops after this song.")
+                    else remaining?.let { Text("Time remaining: ${formatTime(it)}") }
+                    if (!guest) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(5, 10, 15, 30, 45, 60, 90).forEach { minutes ->
+                                TextButton({ Player.setSleepTimer(minutes); open = false }, Modifier.heightIn(min = 44.dp)) { Text("$minutes min") }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Finish current song", Modifier.weight(1f))
+                            androidx.compose.material3.Switch(settings.sleepTimerStopAfterCurrentSong,
+                                { checked -> Stores.settings.update { it.copy(sleepTimerStopAfterCurrentSong = checked) } },
+                                Modifier.semantics { contentDescription = "Finish current song" })
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Fade out during last 5 seconds", Modifier.weight(1f))
+                            androidx.compose.material3.Switch(settings.sleepTimerFadeOut,
+                                { checked -> Stores.settings.update { it.copy(sleepTimerFadeOut = checked) } },
+                                Modifier.semantics { contentDescription = "Fade out during last 5 seconds" })
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ open = false }) { Text("Close") } },
+        dismissButton = { if (active) TextButton({ Player.setSleepTimer(null); open = false }) { Text("Cancel timer") } },
+    )
 }
 
 @Composable
-private fun GuestBadge() = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+internal fun GuestBadge() = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
     Icon(Icons.Default.Groups, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
     Text("Host controls playback", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
 }
@@ -343,44 +379,17 @@ fun PlayerBar(
     }
 }
 
-/** Phone controls stay separate from the tappable title so their accessibility actions do not overlap. */
+/** Title and transport keep separate keyboard/accessibility actions, like Android's mini player. */
 @Composable
-fun MobilePlayerBar(onOpenFull: () -> Unit) {
-    val s by Player.state.collectAsState()
-    val song = s.current ?: return
-    val guest = isGuest()
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)), color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 3.dp) {
-        Column {
-            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Open player", role = SemanticRole.Button, onClick = onOpenFull)
-                        .semantics { contentDescription = "Open player" }.padding(6.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Thumb(song.thumbnail, 44.dp, RoundedCornerShape(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                        Text(song.artistText, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                IconButton(Player::playPause, enabled = !guest) {
-                    if (s.isBuffering) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                    else Icon(if (s.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, if (s.isPlaying) "Pause" else "Play")
-                }
-                IconButton({ Player.next() }, enabled = !guest && s.hasNext) { Icon(Icons.Default.SkipNext, "Next") }
-            }
-            LinearProgressIndicator(
-                progress = { (s.positionMs.toFloat() / s.durationMs.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(2.dp).semantics { contentDescription = "Playback progress" },
-            )
-        }
-    }
-}
+fun CompactPlayer(onOpenFull: () -> Unit) = AndroidCompactPlayer(onOpenFull)
+
+@Composable
+fun MobilePlayerBar(onOpenFull: () -> Unit) = CompactPlayer(onOpenFull)
 
 enum class PlayerPage { NOW_PLAYING, LYRICS, QUEUE }
 
 @Composable
-private fun FullscreenButton(fullscreen: Boolean, onClick: () -> Unit) {
+internal fun FullscreenButton(fullscreen: Boolean, onClick: () -> Unit) {
     IconButton(onClick) {
         Icon(if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
             if (fullscreen) "Exit full screen (Esc)" else "Full screen (F11)")
@@ -446,66 +455,10 @@ private fun MobileFullPlayer(onClose: () -> Unit, initialPage: PlayerPage, fulls
     }
 }
 
-/** Expanded now playing adapts to phone pages instead of squeezing two columns. */
+/** Expanded player uses Android hierarchy at every breakpoint; wide screens only add a reading column. */
 @Composable
 fun FullPlayer(onClose: () -> Unit, fullscreen: Boolean, onToggleFullscreen: () -> Unit, compact: Boolean = false, initialPage: PlayerPage = PlayerPage.NOW_PLAYING) {
-    if (compact) return MobileFullPlayer(onClose, initialPage, fullscreen, onToggleFullscreen)
-    val s by Player.state.collectAsState()
-    val settings by Stores.settings.state.collectAsState()
-    val canvasUrl = rememberCanvasUrl(s.current, settings.spotifyCanvasEnabled && LocalCanvasActive.current, settings.spotifySpDc)
-    val guest = isGuest()
-    var tab by remember { mutableStateOf(0) } // 0 lyrics, 1 queue
-    var canvasShown by remember { mutableStateOf(false) }
-    val backdropAlpha by animateFloatAsState(if (canvasShown) 0f else 0.45f, tween(350), label = "Backdrop")
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        // Apple Music style backdrop: the cover art, heavily blurred, tints the whole view.
-        // A Canvas replaces it so its gradients fade into a solid background, like the Android player.
-        AsyncImage(hiRes(s.current?.thumbnail, 120), null, Modifier.fillMaxSize().graphicsLayer { alpha = backdropAlpha; scaleX = 1.3f; scaleY = 1.3f }.blur(90.dp), contentScale = ContentScale.Crop)
-        Row(Modifier.fillMaxSize()) {
-            Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                val song = s.current
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    CanvasArtwork(song, canvasUrl, s.isPlaying && !s.isBuffering, Modifier.fillMaxSize(),
-                        artPadding = PaddingValues(start = 24.dp, top = 72.dp, end = 24.dp, bottom = 20.dp),
-                        topScrim = true, endFade = true, onShown = { canvasShown = it })
-                    CompositionLocalProvider(LocalContentColor provides if (canvasShown) Color.White else LocalContentColor.current) {
-                        Row(Modifier.fillMaxWidth().padding(start = 24.dp, top = 24.dp, end = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClose) { Icon(Icons.Default.ExpandMore, "Close player") }
-                            Text(s.queueTitle ?: "Now playing", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-                Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp).widthIn(max = 460.dp).fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(song?.title ?: "Nothing playing", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(song?.artistText.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (song != null) { LikeButton(song); DownloadButton(song) }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    SeekBar(s, enabled = !guest)
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Transport(s, guest, big = true) }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        SleepTimerButton(s, guest)
-                        Spacer(Modifier.weight(1f))
-                        VolumeControl(s)
-                    }
-                }
-            }
-            Column(Modifier.weight(1f).fillMaxHeight().padding(start = 32.dp, top = 24.dp, end = 24.dp, bottom = 24.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton({ tab = 0 }) { Text("Lyrics", fontWeight = if (tab == 0) FontWeight.Bold else FontWeight.Normal) }
-                    TextButton({ tab = 1 }) { Text("Up next", fontWeight = if (tab == 1) FontWeight.Bold else FontWeight.Normal) }
-                    Spacer(Modifier.weight(1f))
-                    if (guest) GuestBadge()
-                    if (settings.spotifySpDc != null) CanvasToggle(settings.spotifyCanvasEnabled)
-                    FullscreenButton(fullscreen, onToggleFullscreen)
-                }
-                if (tab == 0) LyricsPanel() else QueuePanel()
-            }
-        }
-    }
+    AndroidFullPlayer(onClose, fullscreen, onToggleFullscreen, compact, initialPage)
 }
 
 /** Current queue with click-to-play, reorder and remove (host / solo only). */

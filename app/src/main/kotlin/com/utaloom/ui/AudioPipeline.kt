@@ -88,7 +88,7 @@ private fun PipelineFormat(audio: PlayedAudio?) {
         PipelineValue("Bit depth", audio?.bitDepth?.let { "$it-bit" } ?: "Unknown")
         PipelineValue("Sample rate", audio?.sampleRateHz?.let { "${(it / 1000.0).toString().removeSuffix(".0")} kHz" } ?: "Unknown")
         PipelineValue("Bitrate", audio?.bitrateKbps?.let { "$it kbps" } ?: "Unknown")
-        audio?.channels?.let { PipelineValue("Channels", it.toString()) }
+        PipelineValue("Channels", audio?.channels?.toString() ?: "Unknown")
     }
 }
 
