@@ -21,8 +21,23 @@ import kotlin.concurrent.thread
 internal object WindowsMediaAcceptance {
     fun run() {
         val marker = "Utaloom SMTC " + UUID.randomUUID()
-        val tracks = listOf(Song("smtc-test01", marker + " A", listOf("Utaloom fixture"), album = "Windows acceptance", duration = 60),
-            Song("smtc-test02", marker + " B", listOf("Utaloom fixture"), album = "Windows acceptance", duration = 60))
+        fun track(id: String, suffix: String, size: Int, color: java.awt.Color): Song {
+            val cover = Paths.dir.resolve(id + "-cover.png")
+            val pixels = java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            val graphics = pixels.createGraphics()
+            try {
+                graphics.color = color
+                graphics.fillRect(0, 0, size, size)
+                check(javax.imageio.ImageIO.write(pixels, "png", cover))
+            } finally {
+                graphics.dispose()
+                pixels.flush()
+            }
+            return Song(id, marker + suffix, listOf("Utaloom fixture"), album = "Windows acceptance",
+                duration = 60, thumbnail = cover.toURI().toASCIIString())
+        }
+        val tracks = listOf(track("smtc-test01", " A", 32, java.awt.Color.RED),
+            track("smtc-test02", " B", 48, java.awt.Color.BLUE))
         for (track in tracks) {
             // Match the downloader's managed filenames. VLC detects the RIFF container
             // by signature, so the smoke test can use silent PCM without an encoder.
@@ -50,9 +65,10 @@ internal object WindowsMediaAcceptance {
         val powershell = File(System.getenv("SystemRoot"), "System32/WindowsPowerShell/v1.0/powershell.exe")
         val probe = File("../scripts/test-windows-media.ps1").canonicalFile
         check(probe.isFile) { "Missing Windows SMTC probe" }
-        fun windows(action: String, track: Song) {
+        fun windows(action: String, track: Song, positionMs: Long = -1) {
             val p = ProcessBuilder(powershell.absolutePath, "-NoProfile", "-NonInteractive", "-File", probe.absolutePath,
-                "-Operation", action, "-Title", track.title, "-Marker", marker).redirectErrorStream(true).start()
+                "-Operation", action, "-Title", track.title, "-Marker", marker, "-PositionMs", positionMs.toString())
+                .redirectErrorStream(true).start()
             if (!p.waitFor(25, TimeUnit.SECONDS)) {
                 p.destroyForcibly()
                 error("Windows SMTC probe timed out: " + action)
@@ -65,8 +81,17 @@ internal object WindowsMediaAcceptance {
         windows("Pause", tracks[0])
         await("Windows Pause reaches the player") { !Player.state.value.isPlaying }
         windows("Paused", tracks[0])
+        windows("Seek", tracks[0], 18_000)
+        await("Windows slider seeks without resuming a paused song") {
+            !Player.state.value.isPlaying && Player.state.value.positionMs in 17_900..18_100
+        }
+        windows("Position", tracks[0], 18_000)
+        windows("Seek", tracks[0], 5_000)
+        await("Windows slider seeks backward") { Player.state.value.positionMs in 4_900..5_100 }
+        windows("Position", tracks[0], 5_000)
         windows("Play", tracks[0])
         await("Windows Play reaches the player") { Player.state.value.isPlaying }
+        windows("Progress", tracks[0], 7_000)
         windows("Next", tracks[0])
         await("Windows Next reaches the player") { Player.state.value.current?.id == tracks[1].id }
         windows("Playing", tracks[1])
@@ -76,7 +101,7 @@ internal object WindowsMediaAcceptance {
         windows("Playing", tracks[0])
         SwingUtilities.invokeAndWait { Player.stop() }
         windows("Absent", tracks[0])
-        println("PASS Windows SMTC: metadata, playback status, four controls and session cleanup")
+        println("PASS Windows SMTC: metadata, distinct covers, playback controls, timeline progress, seek and cleanup")
     }
 
     private fun await(label: String, ready: () -> Boolean) {

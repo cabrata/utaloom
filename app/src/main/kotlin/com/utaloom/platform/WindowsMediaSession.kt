@@ -11,10 +11,14 @@ import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.LongByReference
 import com.sun.jna.ptr.PointerByReference
 import com.sun.jna.win32.StdCallLibrary
+import com.utaloom.data.Stores
 import com.utaloom.playback.Player
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
 import java.awt.EventQueue
@@ -30,17 +34,42 @@ internal object WindowsMediaSession {
             return@withContext
         }
         try {
-            Player.state.map { state ->
-                val song = state.current ?: return@map null
-                Media(song.id, song.title, song.artistText, song.album.orEmpty(),
-                    when {
-                        state.isBuffering -> 1 // Changing
-                        state.isPlaying -> 3 // Playing
-                        else -> 4 // Paused
-                    },
-                    !Player.remoteControlled, state.hasNext)
-            }.distinctUntilChanged().collect { media ->
-                session.update(media)
+            coroutineScope {
+                var pendingCover: Job? = null
+                var activeCover: Cover? = null
+                Player.state.combine(Stores.settings.state) { state, settings ->
+                    val song = state.current ?: return@combine null
+                    Media(song.id, song.title, song.artistText, song.album.orEmpty(),
+                        when {
+                            state.isBuffering -> 1 // Changing
+                            state.isPlaying -> 3 // Playing
+                            else -> 4 // Paused
+                        },
+                        !Player.remoteControlled, state.hasNext, state.durationMs, state.positionMs, state.positionRevision, state.speed,
+                        song.thumbnail?.takeIf { it.isNotBlank() }?.let { Cover(song.id, it, settings.offlineMode) })
+                }.distinctUntilChanged().collect { media ->
+                    session.update(media)
+                    val cover = media?.cover
+                    if (cover != activeCover) {
+                        pendingCover?.cancel()
+                        activeCover = cover
+                        pendingCover = cover?.let { current ->
+                            launch {
+                                val bytes = withContext(Dispatchers.IO) {
+                                    val file = DesktopMediaArtwork.get(current.url, current.offline)
+                                    runCatching {
+                                        file?.inputStream()?.use { it.readNBytes(MAX_ART_BYTES + 1) }
+                                            ?.takeIf { it.size in 1..MAX_ART_BYTES }
+                                    }.getOrNull()
+                                }
+                                if (activeCover == current && bytes != null) {
+                                    runCatching { session.setThumbnail(bytes) }
+                                        .onFailure { System.err.println("Windows cover art unavailable: " + it.message) }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -51,9 +80,13 @@ internal object WindowsMediaSession {
         }
     }
 
+    private const val MAX_ART_BYTES = 2 * 1024 * 1024
+    private data class Cover(val id: String, val url: String, val offline: Boolean)
     private data class Media(
         val id: String, val title: String, val artist: String, val album: String,
         val status: Int, val canControl: Boolean, val hasNext: Boolean,
+        val durationMs: Long, val positionMs: Long, val positionRevision: Long,
+        val speed: Float, val cover: Cover?,
     )
 
     /** ABI slots include the six IInspectable methods. See Microsoft's Windows.Media metadata. */
@@ -72,8 +105,9 @@ internal object WindowsMediaSession {
     private class Session(
         private val controls: Pointer,
         private val updater: Pointer,
-        private val handler: ButtonHandler,
+        private val handler: MediaHandler,
         private val token: Long,
+        private val timeline: Timeline?,
         private val uninitialize: Boolean,
     ) {
         private var previous: Media? = null
@@ -88,8 +122,11 @@ internal object WindowsMediaSession {
                     updater.call(17) // Update
                 }
             } else {
-                if (old == null || old.id != media.id || old.title != media.title || old.artist != media.artist || old.album != media.album) {
-                    updater.call(16) // ClearAll, including metadata left over from the last track
+                if (old == null || old.id != media.id || old.title != media.title || old.artist != media.artist ||
+                    old.album != media.album || old.cover != media.cover) {
+                    // Discard the previous song's picture at the same time as its title.
+                    // Don't clear a still-published picture on play/pause or a title correction.
+                    if (old == null || old.id != media.id || old.cover != media.cover) updater.call(16)
                     updater.call(7, 1) // Music
                     val music = updater.out(12)
                     try {
@@ -118,11 +155,42 @@ internal object WindowsMediaSession {
                 if (old?.status != media.status) controls.call(Controls.STATUS, media.status)
                 if (old == null) controls.call(Controls.ENABLED, true.toAbi())
             }
+            timeline?.update(media)
             previous = media
+        }
+
+        fun setThumbnail(bytes: ByteArray) {
+            // Windows consumes a real local stream rather than attempting a network request
+            // from Explorer. This also avoids the WinRT file-URI restrictions for unpackaged apps.
+            val stream = checkNotNull(shellStreams.SHCreateMemStream(bytes, bytes.size)) { "Could not allocate cover stream" }
+            try {
+                val result = PointerByReference()
+                checkHr(streamBridge.CreateRandomAccessStreamOverStream(stream, 0, randomAccessStream, result), "Wrap SMTC cover")
+                val random = checkNotNull(result.value)
+                try {
+                    val factory = activationFactory("Windows.Storage.Streams.RandomAccessStreamReference", streamReferenceStatics)
+                    try {
+                        val reference = factory.out(8, random) // CreateFromStream
+                        try {
+                            updater.call(11, reference) // SetThumbnail
+                            updater.call(17) // Update
+                        } finally {
+                            reference.release()
+                        }
+                    } finally {
+                        factory.release()
+                    }
+                } finally {
+                    random.release()
+                }
+            } finally {
+                stream.release()
+            }
         }
 
         fun close() {
             handler.active = false
+            timeline?.close()
             runCatching { controls.call(Controls.ENABLED, false.toAbi()) }
             try {
                 controls.call(Controls.REMOVE_BUTTON, token)
@@ -146,20 +214,29 @@ internal object WindowsMediaSession {
                 val uninitialize = initialization >= 0
                 var controls: Pointer? = null
                 var updater: Pointer? = null
-                var handler: ButtonHandler? = null
+                var handler: MediaHandler? = null
                 try {
-                    val factory = withHString("Windows.Media.SystemMediaTransportControls") {
-                        val out = PointerByReference()
-                        checkHr(api.RoGetActivationFactory(it, interop, out), "SMTC activation")
-                        checkNotNull(out.value)
-                    }
+                    val factory = activationFactory("Windows.Media.SystemMediaTransportControls", interop)
                     controls = try { factory.out(6, hwnd, controlInterface.pointer) } finally { factory.release() }
                     controls.call(Controls.ENABLED, false.toAbi())
                     updater = controls.out(Controls.UPDATER)
-                    handler = ButtonHandler()
+                    handler = MediaHandler("{0557e996-7b23-5bae-aa81-ea0d671143a4}", {
+                        val button = IntByReference()
+                        if (it.invoke(6, button) >= 0) button.value.toLong() else null
+                    }) { button ->
+                        when (button) {
+                            0L -> Player.play()
+                            1L -> Player.pause()
+                            6L -> Player.next()
+                            7L -> Player.previous()
+                        }
+                    }
                     val token = LongByReference()
                     controls.call(Controls.ADD_BUTTON, handler.pointer, token)
-                    return Session(controls, updater, handler, token.value, uninitialize)
+                    val timeline = runCatching { Timeline.open(controls) }.onFailure {
+                        System.err.println("Windows seek slider unavailable: " + it.message)
+                    }.getOrNull()
+                    return Session(controls, updater, handler, token.value, timeline, uninitialize)
                 } catch (t: Throwable) {
                     updater?.release()
                     controls?.release()
@@ -171,9 +248,93 @@ internal object WindowsMediaSession {
         }
     }
 
+    private class Timeline(
+        private val controls: Pointer,
+        private val properties: Pointer,
+        private val handler: MediaHandler,
+        private val token: Long,
+    ) {
+        private var published: Media? = null
+        private var valid = true
+
+        fun update(media: Media?) {
+            val old = published
+            if (media == null) {
+                published = null
+                return
+            }
+            if (!valid) return
+            val duration = media.durationMs.coerceIn(0, Long.MAX_VALUE / 10_000)
+            val position = media.positionMs.coerceIn(0, duration)
+            // Windows extrapolates between updates while playing. Publish immediately
+            // on seek, track/speed/status changes, then about every five seconds.
+            if (old != null && old.id == media.id && old.durationMs == media.durationMs &&
+                old.positionRevision == media.positionRevision && old.status == media.status &&
+                old.speed == media.speed && old.canControl == media.canControl &&
+                kotlin.math.abs(position - old.positionMs) < 5_000) return
+            try {
+                if (old?.speed != media.speed) controls.call(11, media.speed.toDouble()) // PlaybackRate
+                properties.call(7, 0L) // StartTime
+                properties.call(9, duration * 10_000) // EndTime
+                properties.call(11, 0L) // MinSeekTime
+                properties.call(13, if (media.canControl) duration * 10_000 else 0L) // MaxSeekTime
+                properties.call(15, position * 10_000) // Position
+                controls.call(12, properties) // UpdateTimelineProperties
+                published = media.copy(positionMs = position)
+            } catch (failure: Exception) {
+                valid = false
+                handler.active = false
+                System.err.println("Windows seek slider stopped: " + failure.message)
+            }
+        }
+
+        fun close() {
+            handler.active = false
+            runCatching { controls.call(14, token) } // RemovePlaybackPositionChangeRequested
+            properties.release()
+            controls.release()
+            handler.releaseOwner()
+        }
+
+        companion object {
+            fun open(base: Pointer): Timeline {
+                val controls = base.out(0, controls2Interface.pointer) // QueryInterface
+                var properties: Pointer? = null
+                var handler: MediaHandler? = null
+                try {
+                    val instance = withHString("Windows.Media.SystemMediaTransportControlsTimelineProperties") { name ->
+                        val out = PointerByReference()
+                        checkHr(api.RoActivateInstance(name, out), "Activate SMTC timeline")
+                        checkNotNull(out.value)
+                    }
+                    properties = try { instance.out(0, timelineInterface.pointer) } finally { instance.release() }
+                    handler = MediaHandler("{44e34f15-bdc0-50a7-ace4-39e91fb753f1}", {
+                        val ticks = LongByReference()
+                        if (it.invoke(6, ticks) >= 0) ticks.value else null
+                    }) { ticks ->
+                        val duration = Player.state.value.durationMs
+                        if (ticks >= 0 && duration > 0) Player.seekTo((ticks / 10_000).coerceAtMost(duration))
+                    }
+                    val token = LongByReference()
+                    controls.call(13, handler.pointer, token) // PlaybackPositionChangeRequested
+                    return Timeline(controls, properties, handler, token.value)
+                } catch (failure: Exception) {
+                    properties?.release()
+                    controls.release()
+                    handler?.releaseOwner()
+                    throw failure
+                }
+            }
+        }
+    }
+
     // The event delegate is IUnknown + Invoke. It is agile because Invoke only reads the
     // event argument synchronously and dispatches the actual playback action to the EDT.
-    private class ButtonHandler {
+    private class MediaHandler(
+        private val interfaceId: String,
+        private val read: (Pointer) -> Long?,
+        private val command: (Long) -> Unit,
+    ) {
         @Volatile var active = true
         private val refs = AtomicInteger(1)
         private val marshaler: Pointer
@@ -183,7 +344,7 @@ internal object WindowsMediaSession {
                 return when (GUID(iid).toGuidString().lowercase()) {
                     "{00000000-0000-0000-c000-000000000046}", // IUnknown
                     "{94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90}", // IAgileObject
-                    "{0557e996-7b23-5bae-aa81-ea0d671143a4}" -> { // TypedEventHandler<SMTC, ButtonPressedEventArgs>
+                    interfaceId -> { // TypedEventHandler<SMTC, event args>
                         refs.incrementAndGet()
                         out.value = self
                         0
@@ -202,18 +363,10 @@ internal object WindowsMediaSession {
         private val event = object : Press {
             override fun invoke(self: Pointer, sender: Pointer?, args: Pointer?): Int {
                 if (!active || args == null) return 0
-                val button = IntByReference()
-                if (args.invoke(6, button) >= 0) {
-                    val value = button.value
-                    EventQueue.invokeLater {
-                        if (!active || Player.remoteControlled || Player.state.value.current == null) return@invokeLater
-                        when (value) {
-                            0 -> Player.play()
-                            1 -> Player.pause()
-                            6 -> Player.next()
-                            7 -> Player.previous()
-                        }
-                    }
+                val value = runCatching { read(args) }.getOrNull() ?: return 0
+                val currentId = Player.state.value.current?.id ?: return 0
+                EventQueue.invokeLater {
+                    if (active && !Player.remoteControlled && Player.state.value.current?.id == currentId) command(value)
                 }
                 return 0
             }
@@ -256,16 +409,34 @@ internal object WindowsMediaSession {
     private interface WinRt : StdCallLibrary {
         fun RoInitialize(mode: Int): Int
         fun RoUninitialize()
+        fun RoActivateInstance(name: Pointer?, out: PointerByReference): Int
         fun RoGetActivationFactory(name: Pointer?, iid: GUID, out: PointerByReference): Int
         fun WindowsCreateString(source: WString, length: Int, out: PointerByReference): Int
         fun WindowsDeleteString(value: Pointer?): Int
     }
+    private interface ShellStreams : StdCallLibrary {
+        fun SHCreateMemStream(data: ByteArray, length: Int): Pointer?
+    }
+    private interface StreamBridge : StdCallLibrary {
+        fun CreateRandomAccessStreamOverStream(stream: Pointer, options: Int, iid: GUID, out: PointerByReference): Int
+    }
+    private val shellStreams by lazy { Native.load("shlwapi", ShellStreams::class.java) }
+    private val streamBridge by lazy { Native.load("shcore", StreamBridge::class.java) }
+    private val randomAccessStream = GUID("{905a0fe1-bc53-11df-8c49-001e4fc686da}")
+    private val streamReferenceStatics = GUID("{857309dc-3fbf-4e7d-986f-ef3b1a07a964}")
     private val api by lazy { Native.load("combase", WinRt::class.java) }
     private val interop = GUID("{ddb0472d-c911-4a1f-86d9-dc3d71a95f5a}")
     private val controlInterface = GUID("{99fa3ff4-1742-42a6-902e-087d41f965ec}").apply { write() }
     private val musicProperties2 = GUID("{00368462-97d3-44b9-b00f-008afcefaf18}").apply { write() }
-    private val liveHandlers = ConcurrentHashMap.newKeySet<ButtonHandler>()
+    private val controls2Interface = GUID("{ea98d2f6-7f3c-4af2-a586-72889808efb1}").apply { write() }
+    private val timelineInterface = GUID("{5125316a-c3a2-475b-8507-93534dc88f15}").apply { write() }
+    private val liveHandlers = ConcurrentHashMap.newKeySet<MediaHandler>()
 
+    private fun activationFactory(className: String, iid: GUID): Pointer = withHString(className) { name ->
+        val out = PointerByReference()
+        checkHr(api.RoGetActivationFactory(name, iid, out), className + " activation")
+        checkNotNull(out.value)
+    }
     private fun Boolean.toAbi(): Byte = if (this) 1 else 0
     private inline fun <T> withHString(value: String, use: (Pointer?) -> T): T {
         val out = PointerByReference()

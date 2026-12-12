@@ -1,16 +1,20 @@
 package com.utaloom.platform
 
 import com.utaloom.playback.Player
+import com.utaloom.data.Stores
 import com.utaloom.playback.PlayerState
 import com.utaloom.playback.RepeatMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import org.freedesktop.dbus.DBusPath
 import org.freedesktop.dbus.TypeRef
 import org.freedesktop.dbus.annotations.DBusInterfaceName
@@ -28,6 +32,7 @@ import org.freedesktop.dbus.errors.UnknownInterface
 import org.freedesktop.dbus.errors.UnknownProperty
 import org.freedesktop.dbus.interfaces.DBusInterface
 import org.freedesktop.dbus.interfaces.Properties
+import org.freedesktop.dbus.messages.DBusSignal
 import org.freedesktop.dbus.types.Variant
 import java.awt.EventQueue
 
@@ -76,12 +81,13 @@ interface MediaPlayer2Player : DBusInterface {
     fun Seek(offset: Long)
     fun SetPosition(trackId: DBusPath, position: Long)
     fun OpenUri(uri: String)
+
+    class Seeked(path: String, val position: Long) : DBusSignal(path, position)
 }
 
 /**
  * Linux-only MPRIS2 bridge so media keys / desktop widgets can control playback.
- * Every failure (no session bus, Windows, name taken) is swallowed: MPRIS is optional.
- * ponytail: no Seeked signal (clients poll Position); add a DBusSignal subclass if widgets show stale position after seeks.
+ * A missing session bus or desktop does not prevent playback.
  */
 object Mpris : MediaPlayer2, MediaPlayer2Player, Properties {
     private const val PATH = "/org/mpris/MediaPlayer2"
@@ -91,6 +97,7 @@ object Mpris : MediaPlayer2, MediaPlayer2Player, Properties {
 
     private var conn: DBusConnection? = null
     private var scope: CoroutineScope? = null
+    private val artwork = MutableStateFlow<MprisArtwork?>(null)
     @Volatile private var onRaise: (() -> Unit)? = null
     @Volatile private var onQuit: (() -> Unit)? = null
 
@@ -111,9 +118,32 @@ object Mpris : MediaPlayer2, MediaPlayer2Player, Properties {
             }
             conn = c
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { s ->
-                Player.state.map { playerProps(it) }.distinctUntilChanged()
-                    .onEach { props -> runCatching { c.sendMessage(Properties.PropertiesChanged(PATH, PLAYER, props, emptyList())) } }
-                    .launchIn(s)
+                val offline = Stores.settings.state.map { it.offlineMode }.distinctUntilChanged()
+                val thumbnail = Player.state.map { it.current?.thumbnail }.distinctUntilChanged()
+                s.launch {
+                    combine(thumbnail, offline) { thumb, isOffline -> thumb to isOffline }.collectLatest { (thumb, isOffline) ->
+                        val file = thumb?.let { DesktopMediaArtwork.get(it, isOffline) }
+                        ensureActive()
+                        artwork.value = if (thumb != null && file != null) MprisArtwork(thumb, file.toPath().toUri().toASCIIString()) else null
+                    }
+                }
+                s.launch {
+                    var previous = Player.state.value
+                    var previousProps = emptyMap<String, Variant<*>>()
+                    combine(Player.state, artwork, offline) { state, cover, isOffline -> Triple(state, cover, isOffline) }
+                        .collect { (state, cover, isOffline) ->
+                            val props = playerProps(state, mprisArtUrl(state.current?.thumbnail, cover, isOffline))
+                            val changed = props.filter { (key, value) -> previousProps[key] != value }
+                            if (changed.isNotEmpty()) runCatching {
+                                c.sendMessage(Properties.PropertiesChanged(PATH, PLAYER, changed, emptyList()))
+                            }
+                            mprisSeeked(previous, state)?.let { target ->
+                                runCatching { c.sendMessage(MediaPlayer2Player.Seeked(PATH, target)) }
+                            }
+                            previous = state
+                            previousProps = props
+                        }
+                }
             }
             true
         }.getOrElse {
@@ -125,6 +155,7 @@ object Mpris : MediaPlayer2, MediaPlayer2Player, Properties {
     @Synchronized
     fun stop() {
         scope?.cancel(); scope = null
+        artwork.value = null
         conn?.let { c -> runCatching { c.releaseBusName(BUS_NAME) }; runCatching { c.close() } }
         conn = null
     }
@@ -174,17 +205,18 @@ object Mpris : MediaPlayer2, MediaPlayer2Player, Properties {
     )
 
     /** Everything except Position (which must not be broadcast in PropertiesChanged). */
-    private fun playerProps(s: PlayerState): Map<String, Variant<*>> {
+    internal fun playerProps(s: PlayerState, artUrl: String?): Map<String, Variant<*>> {
         val control = !Player.remoteControlled
         val song = s.current
         val meta = buildMap<String, Variant<*>> {
             put("mpris:trackid", Variant(DBusPath(trackPath(s))))
             if (song != null) {
-                put("mpris:length", Variant(s.durationMs.coerceAtLeast(0) * 1000))
+                val durationMs = s.durationMs.takeIf { it > 0 } ?: (song.duration ?: 0) * 1000L
+                if (durationMs > 0) put("mpris:length", Variant(durationMs * 1000))
                 put("xesam:title", Variant(song.title))
                 put("xesam:artist", Variant(song.artists, "as"))
                 song.album?.let { put("xesam:album", Variant(it)) }
-                song.thumbnail?.let { put("mpris:artUrl", Variant(it)) }
+                artUrl?.let { put("mpris:artUrl", Variant(it)) }
                 put("xesam:url", Variant("https://music.youtube.com/watch?v=${song.id}"))
             }
         }
@@ -208,7 +240,10 @@ object Mpris : MediaPlayer2, MediaPlayer2Player, Properties {
 
     private fun all(iface: String): Map<String, Variant<*>> = when (iface) {
         ROOT -> rootProps()
-        PLAYER -> playerProps(Player.state.value) + ("Position" to Variant(Player.state.value.positionMs * 1000))
+        PLAYER -> Player.state.value.let { state ->
+            val artUrl = mprisArtUrl(state.current?.thumbnail, artwork.value, Stores.settings.value.offlineMode)
+            playerProps(state, artUrl) + ("Position" to Variant(state.positionMs * 1000))
+        }
         else -> throw UnknownInterface(iface)
     }
 
@@ -240,3 +275,17 @@ object Mpris : MediaPlayer2, MediaPlayer2Player, Properties {
 
     // endregion
 }
+
+internal data class MprisArtwork(val source: String, val localUri: String)
+
+internal fun mprisArtUrl(source: String?, cover: MprisArtwork?, offline: Boolean): String? {
+    if (source == null) return null
+    return cover?.takeIf { it.source == source }?.localUri
+        ?: if (offline) null else DesktopMediaArtwork.remoteUrl(source)
+}
+
+internal fun mprisSeeked(previous: PlayerState, current: PlayerState): Long? =
+    current.positionMs.takeIf {
+        current.current != null && current.current?.id == previous.current?.id
+            && current.index == previous.index && current.positionRevision != previous.positionRevision
+    }?.coerceAtLeast(0)?.times(1000)
