@@ -10,6 +10,10 @@
 - Encore yearly recap based on dated measured listening, with manual stories and local summary export.
 - Optional YouTube like-change sync and non-destructive imports of liked songs and saved collections.
 - Save queue as local playlist; persistent queue and radio/error behavior preferences.
+- Android artwork-first player and four-destination shell, grouped Settings and shared Material/Glass library folders.
+- Saved YouTube identities with explicit switching/removal, atomic persistence and account-sync isolation.
+- Consented microphone song recognition using transient Shazam fingerprints, without saving raw audio.
+- Daily/weekday local-playlist music alarms while the app runs, video/Shorts content filters, persistent shuffle/repeat and optional sleep-timer fade/track-end stop.
 
 ### Fixed
 - Crossfade now overlaps preloaded players instead of skipping the outgoing track's tail; prepared-track transitions and room bypass preserve volume.
