@@ -33,9 +33,10 @@ private val pendingAccountJson = Json { ignoreUnknownKeys = true }
 internal const val MAX_PENDING_ACCOUNT_LIKES = 10_000
 
 // Cookie rotation deliberately starts a new partition; old pending writes must never follow a new login.
-internal fun accountSyncFingerprint(settings: Settings, authUser: String = "0"): String? {
+internal fun accountSyncFingerprint(settings: Settings, authUser: String = settings.authUser.toString()): String? {
     if (settings.cookie.isNullOrBlank()) return null
-    val identity = listOf(settings.cookie, settings.dataSyncId, settings.accountEmail, authUser)
+    val auth = authUser.toIntOrNull()?.takeIf { it in 0..99 }?.toString() ?: return null
+    val identity = listOf(settings.cookie, settings.dataSyncId, settings.accountEmail, auth)
         .joinToString("") { if (it == null) "-1:" else "${it.length}:$it" }
     return MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }

@@ -9,6 +9,7 @@ data class PlayedAudio(
     val channels: Int? = null,
 )
 
+/** Quality tier reflects selected codec and measured track metadata, never provider marketing text alone. */
 data class AudioQualityInfo(
     val tier: Tier,
     val codec: String,
@@ -53,7 +54,7 @@ fun audioQualityOf(
 ): AudioQualityInfo? {
     if (addonStream == null && reported == null && played == null) return null
     val report = (addonStream?.let {
-        PlayedAudio(it.bitDepth, it.sampleRateHz, it.bitrateKbps, it.codec)
+        PlayedAudio(it.bitDepth, it.sampleRateHz, it.bitrateKbps, it.codec, it.channels)
     } ?: reported)?.valid()
     val measured = played?.valid()
     val measuredCodec = audioCodec(measured?.mimeType)

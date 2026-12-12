@@ -32,6 +32,7 @@ data class Song(
     val duration: Int? = null,
     val thumbnail: String? = null,
     val explicit: Boolean = false,
+    val musicVideoType: String? = null,
 ) {
     val artistText get() = artists.joinToString(", ")
 
@@ -43,6 +44,7 @@ data class Song(
         duration = duration,
         thumbnail = thumbnail.orEmpty(),
         explicit = explicit,
+        musicVideoType = musicVideoType,
     )
 }
 
@@ -56,6 +58,7 @@ fun SongItem.toSong() = Song(
     duration = duration,
     thumbnail = thumbnail,
     explicit = explicit,
+    musicVideoType = musicVideoType,
 )
 
 @Serializable
@@ -66,6 +69,8 @@ data class Settings(
     val darkMode: String = "system", // system | dark | light | black
     val appStyle: String = "material", // material | glass
     val dynamicColor: Boolean = true,
+    val playerBackgroundStyle: String = "blur", // theme | gradient | blur | canvas
+    val showLyricsPreview: Boolean = true,
     val audioQuality: String = "AUTO", // AUTO | LOSSLESS (add-ons, with fallback) | HIGH | LOW
     val downloadQuality: String = "HIGH",
     val offlineMode: Boolean = false,
@@ -76,7 +81,13 @@ data class Settings(
     val autoRadio: Boolean = true,
     val autoSkipOnError: Boolean = true,
     val persistentQueue: Boolean = true,
+    val persistentShuffleAcrossQueues: Boolean = false,
+    val rememberShuffleAndRepeat: Boolean = true,
+    val savedShuffle: Boolean = false,
+    val savedRepeatMode: String = "OFF",
+    val preferDolbyAtmos: Boolean = true,
     val cookie: String? = null,
+    val authUser: Int = 0,
     val visitorData: String? = null,
     val dataSyncId: String? = null,
     val accountName: String? = null,
@@ -89,6 +100,8 @@ data class Settings(
     val contentLanguage: String = "en",
     val contentCountry: String = "US",
     val hideExplicit: Boolean = false,
+    val hideVideoSongs: Boolean = false,
+    val hideYoutubeShorts: Boolean = false,
     val pauseHistory: Boolean = false,
     val pauseSearchHistory: Boolean = false,
     val proxy: String? = null,
@@ -108,6 +121,8 @@ data class Settings(
     val crossfadeSeconds: Int = 0,
     val gaplessPlayback: Boolean = false,
     val skipSilence: Boolean = false,
+    val sleepTimerStopAfterCurrentSong: Boolean = false,
+    val sleepTimerFadeOut: Boolean = false,
     val playbackSpeed: Float = 1f,
     val playbackPitch: Int = 0,
     val lastFmEnabled: Boolean = false,
@@ -180,7 +195,15 @@ val defaultGlobalHotkeys = linkedMapOf(
 )
 
 @Serializable
-data class PersistedQueue(val songs: List<Song> = emptyList(), val index: Int = 0, val positionMs: Long = 0, val title: String? = null)
+data class PersistedQueue(
+    val songs: List<Song> = emptyList(),
+    val index: Int = 0,
+    val positionMs: Long = 0,
+    val title: String? = null,
+    val shuffle: Boolean = false,
+    val repeatMode: String = "OFF",
+    val originalOrder: List<Song> = emptyList(),
+)
 
 @Serializable
 data class LibraryState(

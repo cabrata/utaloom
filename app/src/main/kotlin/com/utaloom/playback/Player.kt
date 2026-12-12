@@ -30,7 +30,7 @@ import kotlin.math.pow
 enum class RepeatMode { OFF, ALL, ONE }
 
 internal fun nextPreparedIndex(state: PlayerState): Int? = when {
-    state.repeat == RepeatMode.ONE || state.current == null -> null
+    state.repeat == RepeatMode.ONE || state.current == null || state.sleepTimerWaitingForTrackEnd -> null
     state.index < state.queue.lastIndex -> state.index + 1
     state.repeat == RepeatMode.ALL && state.queue.size > 1 -> 0
     else -> null
@@ -39,14 +39,24 @@ internal fun nextPreparedIndex(state: PlayerState): Int? = when {
 internal fun transitionVolume(volume: Int, muted: Boolean, gain: Double, fraction: Double): Int =
     if (muted) 0 else (volume.coerceIn(0, 100) * gain.coerceIn(0.0, 1.0) * fraction.coerceIn(0.0, 1.0)).toInt()
 
-internal fun persistedQueueSnapshot(state: PlayerState, recommendations: Set<String> = emptySet()): PersistedQueue {
+internal fun persistedQueueSnapshot(state: PlayerState, recommendations: Set<String> = emptySet(), originalOrder: List<Song>? = null): PersistedQueue {
     val indexed = state.queue.withIndex().filter { it.value.id !in recommendations || it.index == state.index }
     val current = indexed.indexOfFirst { it.index == state.index }.coerceAtLeast(0)
     val start = (current - 250).coerceAtLeast(0)
     val saved = indexed.drop(start).take(500)
     val index = saved.indexOfFirst { it.index == state.index }.coerceAtLeast(0)
-    return PersistedQueue(saved.map { it.value }, index, state.positionMs.coerceAtLeast(0), state.queueTitle)
+    val songs = saved.map { it.value }
+    val remaining = songs.groupingBy { it.id }.eachCount().toMutableMap()
+    val unshuffled = originalOrder.orEmpty().filter { song ->
+        val count = remaining[song.id] ?: 0
+        if (count == 0) false else { remaining[song.id] = count - 1; true }
+    }
+    return PersistedQueue(songs, index, state.positionMs.coerceAtLeast(0), state.queueTitle,
+        state.shuffle, state.repeat.name, unshuffled.takeIf { it.size == songs.size }.orEmpty())
 }
+
+internal fun sleepTimerGain(remainingMs: Long, fade: Boolean): Double =
+    if (fade) (remainingMs / 5_000.0).coerceIn(0.0, 1.0) else 1.0
 
 data class PlayerState(
     val queue: List<Song> = emptyList(),
@@ -64,6 +74,7 @@ data class PlayerState(
     val queueTitle: String? = null,
     val error: String? = null,
     val sleepTimerEndsAt: Long? = null,
+    val sleepTimerWaitingForTrackEnd: Boolean = false,
     val speed: Float = 1f,
     val pitch: Int = 0,
     /** Add-on label (name and format) when the current track streams from an add-on. */
@@ -105,11 +116,13 @@ object Player {
     @Volatile private var loadedGeneration = -1L
     private var events: AudioEngine.Listener? = null
     private var sleepJob: Job? = null
+    private var sleepDeadlineNanos: Long? = null
     private var originalOrder: List<Song>? = null
     private var smartShuffleJob: Job? = null
     private var smartShuffleRevision = 0L
     @Volatile private var smartShuffleIds = emptySet<String>()
     @Volatile private var gain = 1.0
+    @Volatile private var sleepGain = 1.0
     @Volatile private var pendingSeek: Long? = null
     @Volatile private var playWhenReady = true
     private var retried = false
@@ -172,7 +185,8 @@ object Player {
             cancelTransitions()
             cancelSmartShuffle()
             cancelLoading()
-            sleepJob?.cancel(); persistJob?.cancel(); audioJob?.cancel()
+            setSleepTimer(null)
+            persistJob?.cancel(); audioJob?.cancel()
             old = mp
             mp = null; events = null
         }
@@ -193,6 +207,7 @@ object Player {
 
     @Synchronized fun playQueue(songs: List<Song>, startIndex: Int = 0, title: String? = null, radio: WatchEndpoint? = null, fromRemote: Boolean = false, play: Boolean = true, startAt: Long = 0, shuffle: Boolean = false) {
         if (songs.isEmpty() || remoteControlled && !fromRemote) return
+        val keepShuffle = !fromRemote && Stores.settings.value.persistentShuffleAcrossQueues && _state.value.shuffle
         cancelSmartShuffle()
         smartShuffleIds = emptySet()
         originalOrder = null
@@ -203,8 +218,9 @@ object Player {
         radioSkipped = emptySet()
         radioFirstBatch = true
         _state.update { it.copy(queue = songs, index = startIndex.coerceIn(songs.indices), queueTitle = title, shuffle = false) }
+        if ((shuffle || keepShuffle) && !fromRemote) toggleShuffle()
+        rememberPlaybackModes()
         load(play = play, notify = !fromRemote, startAt = startAt)
-        if (shuffle && !fromRemote) toggleShuffle()
     }
 
     /** Play a single song and fill the queue with a YouTube Music radio for it. */
@@ -338,12 +354,23 @@ object Player {
             startSmartShuffle()
         } else {
             removeSmartShuffleRecommendations()
-            val queue = _state.value.queue
-            val orig = originalOrder ?: s.queue
-            val merged = orig.filter { o -> queue.any { it.id == o.id } } + queue.filter { q -> orig.none { it.id == q.id } }
-            _state.update { it.copy(queue = merged, index = merged.indexOfFirst { m -> m.id == cur.id }.coerceAtLeast(0), shuffle = false) }
+            val live = _state.value
+            val remaining = live.queue.indices.toMutableList()
+            val order = buildList {
+                (originalOrder ?: live.queue).forEach { song ->
+                    val position = remaining.indexOfFirst { live.queue[it].id == song.id }
+                    if (position >= 0) add(remaining.removeAt(position))
+                }
+                addAll(remaining)
+            }
+            val queue = order.map(live.queue::get)
+            val occurrence = live.queue.take(live.index + 1).count { it.id == cur.id } - 1
+            val index = queue.indices.filter { queue[it].id == cur.id }.getOrNull(occurrence)
+                ?: order.indexOf(live.index).coerceAtLeast(0)
+            _state.update { it.copy(queue = queue, index = index, shuffle = false) }
             originalOrder = null
         }
+        rememberPlaybackModes()
         notifyQueue()
     }
 
@@ -363,8 +390,8 @@ object Player {
         cancelSmartShuffle()
         if (smartShuffleIds.isEmpty()) return
         val s = _state.value
-        val queue = s.queue.filter { it.id !in smartShuffleIds || it.id == s.current?.id }
-        _state.update { it.copy(queue = queue, index = queue.indexOfFirst { song -> song.id == s.current?.id }) }
+        val queue = s.queue.withIndex().filter { it.value.id !in smartShuffleIds || it.index == s.index }
+        _state.update { it.copy(queue = queue.map { song -> song.value }, index = queue.indexOfFirst { song -> song.index == s.index }) }
         smartShuffleIds = smartShuffleIds.intersect(setOfNotNull(s.current?.id))
         notifyQueue()
     }
@@ -412,8 +439,17 @@ object Player {
         }
     }
 
-    fun cycleRepeat() {
-        if (!remoteControlled) _state.update { it.copy(repeat = RepeatMode.entries[(it.repeat.ordinal + 1) % RepeatMode.entries.size]) }
+    @Synchronized fun cycleRepeat() {
+        if (remoteControlled) return
+        _state.update { it.copy(repeat = RepeatMode.entries[(it.repeat.ordinal + 1) % RepeatMode.entries.size]) }
+        rememberPlaybackModes()
+        persist()
+    }
+
+    private fun rememberPlaybackModes() {
+        if (remoteControlled || hooks != null || !Stores.settings.value.rememberShuffleAndRepeat) return
+        val state = _state.value
+        Stores.settings.update { it.copy(savedShuffle = state.shuffle, savedRepeatMode = state.repeat.name) }
     }
 
     // endregion
@@ -470,6 +506,7 @@ object Player {
     @Synchronized fun next(auto: Boolean = false) {
         if (remoteControlled) return
         val s = _state.value
+        if (auto && stopForSleepTimer()) return
         if (!auto && radioSeed != null && s.positionMs < 30_000) s.current?.let { radioSkipped = (radioSkipped + it.id).toList().takeLast(100).toSet() }
         when {
             auto && s.repeat == RepeatMode.ONE -> { seekTo(0, fromRemote = true); play(fromRemote = true); return }
@@ -515,7 +552,7 @@ object Player {
         finishListening()
         cancelTransitions()
         cancelLoading()
-        sleepJob?.cancel()
+        setSleepTimer(null)
         playWhenReady = false
         radioEndpoint = null; radioContinuation = null
         val gen = generation.get()
@@ -574,26 +611,69 @@ object Player {
     private fun applyVolume() {
         val p = mp ?: return
         val s = _state.value
-        val v = transitionVolume(s.volume, s.muted, gain, fadeProgress)
+        val v = transitionVolume(s.volume, s.muted, gain * sleepGain, fadeProgress)
         p.submit { if (p === mp) p.setVolume(v) }
         fading?.let { old ->
-            val oldVolume = transitionVolume(s.volume, s.muted, fadingGain, 1.0 - fadeProgress)
+            val oldVolume = transitionVolume(s.volume, s.muted, fadingGain * sleepGain, 1.0 - fadeProgress)
             old.submit { if (old === fading) old.setVolume(oldVolume) }
         }
     }
 
-    fun setSleepTimer(minutes: Int?) {
+    @Synchronized fun setSleepTimer(minutes: Int?) {
         if (remoteControlled && minutes != null) return
         require(minutes == null || minutes in 1..1440) { "Sleep timer must be between 1 minute and 24 hours" }
         sleepJob?.cancel()
-        if (minutes == null) { _state.update { it.copy(sleepTimerEndsAt = null) }; return }
-        val end = System.currentTimeMillis() + minutes * 60_000L
+        sleepJob = null
+        sleepDeadlineNanos = null
+        sleepGain = 1.0
+        _state.update { it.copy(sleepTimerEndsAt = null, sleepTimerWaitingForTrackEnd = false) }
+        applyVolume()
+        if (minutes == null) return
+        val durationMs = minutes * 60_000L
+        val end = System.currentTimeMillis() + durationMs
+        val deadline = System.nanoTime() + durationMs * 1_000_000L
+        sleepDeadlineNanos = deadline
         _state.update { it.copy(sleepTimerEndsAt = end) }
         sleepJob = scope.launch {
-            delay(minutes * 60_000L)
-            pause()
-            _state.update { it.copy(sleepTimerEndsAt = null) }
+            val context = currentCoroutineContext()
+            while (true) {
+                val remaining = ((deadline - System.nanoTime()) / 1_000_000).coerceAtLeast(0)
+                synchronized(Player) {
+                    if (!context.isActive || updateSleepTimer(remaining)) return@launch
+                }
+                delay(100)
+            }
         }
+    }
+
+    private fun updateSleepTimer(remaining: Long): Boolean {
+        val settings = Stores.settings.value
+        val finishTrack = settings.sleepTimerStopAfterCurrentSong
+        sleepGain = sleepTimerGain(remaining, settings.sleepTimerFadeOut && !finishTrack)
+        applyVolume()
+        if (remaining > 0) return false
+        if (finishTrack && playWhenReady && _state.value.current != null) {
+            sleepDeadlineNanos = null
+            sleepGain = 1.0
+            _state.update { it.copy(sleepTimerWaitingForTrackEnd = true) }
+            cancelTransitions()
+            applyVolume()
+        } else {
+            pause()
+            setSleepTimer(null)
+        }
+        return true
+    }
+
+    private fun sleepTimerDue(): Boolean = _state.value.sleepTimerWaitingForTrackEnd ||
+        sleepDeadlineNanos?.let { System.nanoTime() - it >= 0 } == true
+
+    @Synchronized private fun stopForSleepTimer(): Boolean {
+        if (!sleepTimerDue()) return false
+        cancelTransitions()
+        pause(fromRemote = true)
+        setSleepTimer(null)
+        return true
     }
 
     suspend fun audioOutputs(): AudioOutputState = kotlinx.coroutines.withTimeout(5_000) {
@@ -658,7 +738,7 @@ object Player {
         if (local != null) return ResolvedMedia(local.absolutePath, emptyMap(), quality = audioQualityOf(source = "Downloaded file", reported = PlayedAudio()))
         check(!Stores.settings.value.offlineMode) { "This song is not downloaded. Turn off offline mode to stream it." }
         val preference = Stores.settings.value.audioQuality
-        val addon = if (preference in setOf("AUTO", "LOSSLESS")) MusicAddons.resolve(song.id, Stores.settings.value.musicAddons, song.title, song.artists, song.duration) else null
+        val addon = if (preference in setOf("AUTO", "LOSSLESS")) MusicAddons.resolve(song.id, Stores.settings.value.musicAddons, song.title, song.artists, song.duration, atmos = Stores.settings.value.preferDolbyAtmos) else null
         currentCoroutineContext().ensureActive()
         check(!Stores.settings.value.offlineMode) { "Offline mode is enabled." }
         if (addon != null) return ResolvedMedia(addon.url, emptyMap(), addon = addon, quality = audioQualityOf(addonStream = addon))
@@ -799,7 +879,7 @@ object Player {
             if (!active()) return
             synchronized(Player) { accountListening() }
             _state.update { it.copy(isPlaying = false) }
-            scope.launch { if (active() && !usePrepared(crossfadeMs = 0)) next(auto = true) }
+            scope.launch { synchronized(Player) { if (active() && !stopForSleepTimer() && !usePrepared(crossfadeMs = 0)) next(auto = true) } }
         }
         override fun error() { if (active()) onError(gen) }
     }
@@ -810,8 +890,8 @@ object Player {
 
     private fun persist() {
         if (remoteControlled || hooks != null) return
-        if (!Stores.settings.value.persistentQueue) { Stores.queue.update { PersistedQueue() }; return }
-        Stores.queue.update { persistedQueueSnapshot(_state.value, smartShuffleIds) }
+        if (!Stores.settings.value.persistentQueue) return
+        Stores.queue.update { persistedQueueSnapshot(_state.value, smartShuffleIds, originalOrder) }
     }
 
     private suspend fun positionPersistLoop() {
@@ -920,7 +1000,9 @@ object Player {
     }
 
     @Synchronized fun restoreAfterBackup() {
+        val queue = Stores.queue.value
         stop(fromRemote = true)
+        Stores.queue.update { queue }
         restoreQueue()
         Stores.settings.value.let { s ->
             setVolume(s.volume)
@@ -990,7 +1072,8 @@ object Player {
                 }
                 next.listener = listener
                 val accepted = synchronized(Player) {
-                    if (gen != generation.get() || remoteControlled || hooks != null || _state.value.queue.getOrNull(index)?.id != song.id) false else {
+                    if (gen != generation.get() || remoteControlled || hooks != null || sleepTimerDue() ||
+                        nextPreparedIndex(_state.value) != index || _state.value.queue.getOrNull(index)?.id != song.id) false else {
                         prepared = next
                         retained = true
                         true
@@ -1015,7 +1098,7 @@ object Player {
         val next = prepared ?: return false
         val old = mp ?: return false
         val s = _state.value
-        if (remoteControlled || hooks != null || !next.ready || next.failed || next.gen != generation.get() ||
+        if (remoteControlled || hooks != null || sleepTimerDue() || !next.ready || next.failed || next.gen != generation.get() ||
             nextPreparedIndex(s) != next.index || s.queue.getOrNull(next.index)?.id != next.song.id || s.repeat == RepeatMode.ONE) return false
         finishListening()
         prepareJob?.cancel(); prepareJob = null
@@ -1074,7 +1157,7 @@ object Player {
                 prepareAttempt = null
             }
         }
-        if (!s.isPlaying || s.isBuffering || s.durationMs <= 0) return
+        if (sleepTimerDue() || !s.isPlaying || s.isBuffering || s.durationMs <= 0) return
         if (settings.skipSilence) silenceRanges.firstOrNull { s.positionMs in it.startMs until it.endMs }?.let { seekTo(it.endMs) }
         val remaining = s.durationMs - s.positionMs
         val fadeMs = settings.crossfadeSeconds.coerceIn(0, 12) * 1000L
@@ -1085,11 +1168,17 @@ object Player {
     }
 
     private fun restoreQueue() {
-        if (!Stores.settings.value.persistentQueue) { Stores.queue.update { PersistedQueue() }; return }
+        if (!Stores.settings.value.persistentQueue) return
         val q = Stores.queue.value
         if (q.songs.isEmpty()) return
-        _state.update { it.copy(queue = q.songs, index = q.index.coerceIn(q.songs.indices), positionMs = q.positionMs, queueTitle = q.title) }
-        pendingSeek = q.positionMs
+        val settings = Stores.settings.value
+        val restoredShuffle = settings.rememberShuffleAndRepeat && q.shuffle
+        val restoredRepeat = if (settings.rememberShuffleAndRepeat) runCatching { RepeatMode.valueOf(q.repeatMode) }.getOrDefault(RepeatMode.OFF) else RepeatMode.OFF
+        _state.update { it.copy(queue = q.songs, index = q.index.coerceIn(q.songs.indices), positionMs = q.positionMs.coerceAtLeast(0), queueTitle = q.title,
+            shuffle = restoredShuffle, repeat = restoredRepeat) }
+        originalOrder = q.originalOrder.takeIf { restoredShuffle &&
+            it.groupingBy { song -> song.id }.eachCount() == q.songs.groupingBy { song -> song.id }.eachCount() }
+        pendingSeek = q.positionMs.coerceAtLeast(0)
         playWhenReady = false
     }
 

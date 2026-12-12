@@ -27,8 +27,8 @@ object Backup {
     // Cookie/account/visitorData/dataSyncId, all API keys/secrets/tokens/sessions/usernames,
     // proxy and custom endpoints are intentionally never copied, even on restore.
     private val safePreferences = setOf(
-        "darkMode", "appStyle", "dynamicColor", "audioQuality", "downloadQuality", "offlineMode", "autoDownloadOnLike", "volume", "normalizeVolume", "smartShuffle", "autoRadio", "autoSkipOnError", "persistentQueue", "spotifyCanvasEnabled",
-        "useLoginForBrowse", "contentLanguage", "contentCountry", "hideExplicit", "pauseHistory", "pauseSearchHistory",
+        "darkMode", "appStyle", "dynamicColor", "audioQuality", "downloadQuality", "offlineMode", "autoDownloadOnLike", "volume", "normalizeVolume", "smartShuffle", "autoRadio", "autoSkipOnError", "persistentQueue", "persistentShuffleAcrossQueues", "rememberShuffleAndRepeat", "preferDolbyAtmos", "playerBackgroundStyle", "showLyricsPreview", "sleepTimerStopAfterCurrentSong", "sleepTimerFadeOut", "savedShuffle", "savedRepeatMode", "spotifyCanvasEnabled",
+        "useLoginForBrowse", "contentLanguage", "contentCountry", "hideExplicit", "hideVideoSongs", "hideYoutubeShorts", "pauseHistory", "pauseSearchHistory",
         "ltAutoApproveJoins", "ltAutoApproveSuggestions", "ltSyncVolume", "lyricsOrder", "lyricsDisabled", "lyricsTextSize", "minimizeToTray",
         "equalizerEnabled", "equalizerPreset", "equalizerPreamp", "equalizerBands", "crossfadeSeconds", "gaplessPlayback", "skipSilence",
         "playbackSpeed", "playbackPitch", "lastFmEnabled", "listenBrainzEnabled", "discordEnabled",
@@ -168,6 +168,7 @@ object Backup {
         song.album?.let { text(it, 2000, "album") }
         song.albumId?.let(::id)
         require(song.duration == null || song.duration in 0..604_800) { "Invalid song duration" }
+        song.musicVideoType?.let { text(it, 100, "music video type", blank = false) }
         thumbnail(song.thumbnail)
     }
 
@@ -175,7 +176,7 @@ object Backup {
         require(document.format == "utaloom-desktop" && document.version == 1) { "Unsupported backup format or version" }
         val lib = document.library
         val lists = listOf(lib.liked, lib.history, lib.playlists.flatMap { it.songs }, lib.downloadedSongs.values.toList(), lib.songCatalog.values.toList(), document.queue.songs)
-        require(lists.sumOf { it.size.toLong() } <= MAX_ITEMS && lib.playlists.size <= 20_000) { "Backup contains too many songs or playlists" }
+        require(lists.sumOf { it.size.toLong() } + document.queue.originalOrder.size <= MAX_ITEMS && lib.playlists.size <= 20_000) { "Backup contains too many songs or playlists" }
         lists.flatten().forEach(::song)
         listOf(lib.liked, lib.history).forEach { songs ->
             require(songs.distinctBy { it.id }.size == songs.size) { "Duplicate library songs" }
@@ -208,16 +209,23 @@ object Backup {
         require(lib.lyricsOffsets.size <= MAX_ITEMS) { "Too many lyrics offsets" }
         lib.lyricsOffsets.forEach { (key, offset) -> id(key); require(offset in -9999L..9999L) { "Invalid lyrics offset" } }
         require(document.queue.positionMs >= 0 && (if (document.queue.songs.isEmpty()) document.queue.index == 0 else document.queue.index in document.queue.songs.indices)) { "Invalid saved queue position" }
+        require(document.queue.repeatMode in listOf("OFF", "ALL", "ONE") && document.queue.originalOrder.size <= MAX_ITEMS &&
+            (document.queue.originalOrder.isEmpty() || document.queue.originalOrder.size == document.queue.songs.size)) { "Invalid saved shuffle or repeat state" }
+        document.queue.originalOrder.forEach(::song)
         document.queue.title?.let { text(it, 2000, "queue title") }
         val settings = applySafeSettings(Settings(), document.settings)
         require(settings.darkMode in listOf("system", "dark", "light", "black") && settings.appStyle in listOf("material", "glass") &&
-            settings.audioQuality in listOf("AUTO", "LOSSLESS", "HIGH", "LOW") && settings.downloadQuality in listOf("AUTO", "HIGH", "LOW") && settings.volume in 0..100) { "Invalid backup preferences" }
+            settings.audioQuality in listOf("AUTO", "LOSSLESS", "HIGH", "LOW") && settings.downloadQuality in listOf("AUTO", "HIGH", "LOW") &&
+            settings.volume in 0..100 && settings.playerBackgroundStyle in listOf("theme", "gradient", "blur", "canvas") && settings.savedRepeatMode in listOf("OFF", "ALL", "ONE")) { "Invalid backup preferences" }
         require(settings.lyricsTextSize in 8..100 && settings.lyricsOrder.size <= 100 && settings.lyricsDisabled.size <= 100) { "Invalid lyrics preferences" }
         (settings.lyricsOrder + settings.lyricsDisabled).forEach { text(it, 100, "lyrics provider") }
         text(settings.contentLanguage, 32, "content language", blank = false)
         text(settings.contentCountry, 16, "content country", blank = false)
         // Validate optional newer fields without depending on their addition timing in Settings.
         val prefs = document.settings.filterKeys { it in safePreferences }
+        listOf("hideVideoSongs", "hideYoutubeShorts").forEach { key ->
+            prefs[key]?.let { require(it is JsonPrimitive && !it.isString && it.booleanOrNull != null) { "Invalid $key preference" } }
+        }
         fun number(key: String, range: ClosedFloatingPointRange<Double>) {
             prefs[key]?.let { value -> require(value.jsonPrimitive.doubleOrNull?.let { it.isFinite() && it in range } == true) { "Invalid $key preference" } }
         }

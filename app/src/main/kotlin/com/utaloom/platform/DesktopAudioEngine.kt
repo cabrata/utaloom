@@ -89,8 +89,12 @@ private class DesktopAudioEngine(
             }
 
             private fun reapplyVolume() {
-                player.submit {
-                    requestedVolume?.let { if (player.audio().volume() != it) player.audio().setVolume(it) }
+                try {
+                    player.submit {
+                        requestedVolume?.let { if (player.audio().volume() != it) player.audio().setVolume(it) }
+                    }
+                } catch (_: java.util.concurrent.RejectedExecutionException) {
+                    // VLC can emit a final volume callback after its executor starts shutting down.
                 }
             }
         })

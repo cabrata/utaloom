@@ -10,7 +10,10 @@ class AndroidPreferencesTest {
         val song = Song("test-song01", "Song", listOf("Artist"))
         val library = LibraryState(songCatalog = mapOf(song.id to song), listeningDays = mapOf("2026-12-12" to mapOf(song.id to 1234L)), lyricsOffsets = mapOf(song.id to 250L))
         val settings = Settings(appStyle = "glass", darkMode = "black", offlineMode = true, downloadQuality = "LOW", autoDownloadOnLike = true,
-            autoRadio = false, autoSkipOnError = false, persistentQueue = false, lyricsTranslate = true, lyricsTargetLanguage = "ID", lyricsTranslationKey = "keep-secret")
+            autoRadio = false, autoSkipOnError = false, persistentQueue = false, persistentShuffleAcrossQueues = true,
+            rememberShuffleAndRepeat = true, savedShuffle = true, savedRepeatMode = "ALL", preferDolbyAtmos = false,
+            playerBackgroundStyle = "gradient", showLyricsPreview = false, sleepTimerStopAfterCurrentSong = true,
+            sleepTimerFadeOut = true, authUser = 2, lyricsTranslate = true, lyricsTargetLanguage = "ID", lyricsTranslationKey = "keep-secret")
         val text = Backup.encode(library, settings)
         val restored = Backup.decode(text)
         assertEquals(library.listeningDays, restored.library.listeningDays)

@@ -61,6 +61,7 @@ object MusicAddons {
         /** Provider metadata, not proof of spatial playback on the selected output. */
         val isDolbyAtmos: Boolean = false,
         val manifestMimeType: String? = null,
+        val channels: Int? = null,
     )
 
     @Serializable
@@ -70,6 +71,8 @@ object MusicAddons {
         val artist: String = "",
         val duration: Double? = null,
         val streamURL: String? = null,
+        val channels: Double? = null,
+        @SerialName("channelCount") val channelCount: Double? = null,
         val audioQuality: String? = null,
         val audioMode: String? = null,
         val audioModes: List<String> = emptyList(),
@@ -77,7 +80,12 @@ object MusicAddons {
         val atmos: Boolean? = null,
     ) {
         val isDolbyAtmos: Boolean
-            get() = atmos == true || ATMOS_HINT.containsMatchIn("$audioQuality $audioMode ${audioModes.joinToString(" ")} $format")
+            get() {
+                val codec = audioCodec(format)?.takeIf { it in AUDIO_CODECS }
+                return codec == "eac3-joc" || (codec == null && atmos != false && (
+                    atmos == true || ATMOS_HINT.containsMatchIn("$audioQuality $audioMode ${audioModes.joinToString(" ")} $format")
+                ))
+            }
     }
 
     @Serializable
@@ -96,6 +104,8 @@ object MusicAddons {
         val encrypted: JsonElement? = null,
         val sampleRate: Double? = null,
         val bitrate: Double? = null,
+        val channels: Double? = null,
+        @SerialName("channelCount") val channelCount: Double? = null,
         val format: String? = null,
         val quality: String? = null,
         val streamQuality: String? = null,
@@ -130,12 +140,13 @@ object MusicAddons {
     const val QUALITY = "quality"
     private const val ATMOS = "atmos"
     private const val MAX_STREAM_ATTEMPTS = 3
-    private val ATMOS_HINT = Regex("atmos|eac3[_-]?joc|ec3[_-]?joc|ec\\+3", RegexOption.IGNORE_CASE)
+    private val ATMOS_HINT = Regex("atmos|eac3[_-]?joc|ec3[_-]?joc", RegexOption.IGNORE_CASE)
     private val HI_RES_HINT = Regex("hi[-_ ]?res|24[-_ ]?bit", RegexOption.IGNORE_CASE)
     private val LOSSLESS_HINT = Regex("lossless|hi[-_ ]?res", RegexOption.IGNORE_CASE)
     private val KHZ_LABEL = Regex("([\\d.]+)\\s*kHz", RegexOption.IGNORE_CASE)
     private val BIT_DEPTH_LABEL = Regex("(\\d{1,2})\\s*-?\\s*bit", RegexOption.IGNORE_CASE)
     private val KBPS_LABEL = Regex("(\\d{2,5})\\s*kbps", RegexOption.IGNORE_CASE)
+    private val CHANNELS_LABEL = Regex("(?:^|[^\\d.])(\\d{1,2})\\s*(?:ch|channels?)\\b", RegexOption.IGNORE_CASE)
     private val AUDIO_CODECS = setOf("flac", "alac", "wav", "pcm", "ape", "aiff", "mp3", "aac", "he-aac", "opus", "vorbis", "eac3", "eac3-joc", "ac3")
     private val MANIFEST_TYPES = mapOf(
         "dash" to "application/dash+xml", "mpd" to "application/dash+xml", "application/dash+xml" to "application/dash+xml",
@@ -235,7 +246,7 @@ object MusicAddons {
         title: String,
         artists: List<String>,
         durationSec: Int?,
-        atmos: Boolean = true,
+        atmos: Boolean = Stores.settings.value.preferDolbyAtmos,
         forDownload: Boolean = false,
     ): Stream? {
         if (Stores.settings.value.offlineMode) return null
@@ -283,9 +294,25 @@ object MusicAddons {
             artists.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { put("artist", it) }
         }
         val tracks = get<SearchResponse>(addon.url, listOf("search"), searchParams).tracks
-        for (match in streamCandidates(tracks, title, artists, durationSec, atmos)) {
+        return selectStream(addon, tracks, title, artists, durationSec, atmos, forDownload) { match ->
+            get<StreamResponse>(addon.url, listOf("stream", match.id), params)
+        }
+    }
+
+    internal suspend fun selectStream(
+        addon: MusicAddon,
+        tracks: List<Track>,
+        title: String,
+        artists: List<String>,
+        durationSec: Int?,
+        atmos: Boolean,
+        forDownload: Boolean = false,
+        fetch: suspend (Track) -> StreamResponse?,
+    ): Stream? {
+        val ceiling = qualityCeiling(addon)
+        for (match in streamCandidates(tracks, title, artists, durationSec, atmos, ceiling)) {
             val stream = try {
-                get<StreamResponse>(addon.url, listOf("stream", match.id), params)
+                fetch(match)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: SerializationException) {
@@ -293,24 +320,52 @@ object MusicAddons {
             } catch (_: Exception) {
                 null
             }
-            buildStream(addon, match, stream, atmos, forDownload)?.let { return it }
+            if (qualityRank("${stream?.quality} ${stream?.streamQuality} ${stream?.audioQuality} ${stream?.format}") > ceiling) continue
+            buildStream(addon, match, stream, atmos, forDownload)?.takeIf { qualityAllowed(it, ceiling) }?.let { return it }
         }
         return null
     }
 
     internal fun streamCandidates(
         tracks: List<Track>, title: String, artists: List<String>, durationSec: Int?, atmos: Boolean,
+        qualityCeiling: Int = 2,
     ): List<Track> {
         val (immersive, stereo) = tracks.partition { it.isDolbyAtmos }
-        val immersiveMatches = if (atmos) pickMatches(immersive, title, artists, durationSec).take(2) else emptyList()
-        val stereoMatches = pickMatches(stereo, title, artists, durationSec).sortedByDescending { track ->
-            when {
-                HI_RES_HINT.containsMatchIn("${track.audioQuality} ${track.format}") -> 2
-                LOSSLESS_HINT.containsMatchIn("${track.audioQuality} ${track.format}") -> 1
-                else -> 0
-            }
-        }
+        val immersiveMatches = if (atmos && qualityCeiling >= 1) pickMatches(immersive, title, artists, durationSec)
+            .filter { qualityRank(it) <= qualityCeiling }.take(2) else emptyList()
+        val stereoMatches = pickMatches(stereo, title, artists, durationSec).filter { qualityRank(it) <= qualityCeiling }
+            .sortedByDescending(::qualityRank)
         return (immersiveMatches + stereoMatches).take(MAX_STREAM_ATTEMPTS)
+    }
+
+    private fun qualityRank(track: Track): Int = qualityRank("${track.audioQuality} ${track.format}")
+
+    private fun qualityRank(value: String): Int = when {
+        HI_RES_HINT.containsMatchIn(value) -> 2
+        LOSSLESS_HINT.containsMatchIn(value) || value.contains("high", ignoreCase = true) -> 1
+        else -> 0
+    }
+
+    /** Check response metadata too: an UNKNOWN search row can still return hi-res audio. */
+    internal fun qualityAllowed(stream: Stream, ceiling: Int): Boolean {
+        val rank = when {
+            (stream.bitDepth ?: 0) > 16 || (stream.sampleRateHz ?: 0) > 48_000 -> 2
+            stream.isDolbyAtmos || (stream.bitrateKbps ?: 0) >= 256 || stream.codec in setOf("flac", "alac", "wav", "pcm", "ape", "aiff") -> 1
+            else -> 0
+        }
+        return maxOf(rank, qualityRank(stream.quality.orEmpty())) <= ceiling
+    }
+
+    internal fun qualityCeiling(addon: MusicAddon): Int {
+        fun ceiling(value: String): Int? = when {
+            "lossless" in value || HI_RES_HINT.containsMatchIn(value) -> 2
+            listOf("high", "medium", "normal", "standard").any { it in value } -> 1
+            listOf("low", "basic", "economy").any { it in value } -> 0
+            else -> null
+        }
+        return ceiling(addon.quality?.lowercase().orEmpty())
+            ?: ceiling(addon.qualities.firstOrNull { it.value == addon.quality }?.label?.lowercase().orEmpty())
+            ?: 2
     }
 
     /** Metadata is reported by the server; a quality label alone cannot establish a codec. */
@@ -344,7 +399,7 @@ object MusicAddons {
             stream?.mimeType, stream?.format, match.format,
             url.toHttpUrl().pathSegments.last().substringAfterLast('.', "").takeIf { manifestMimeType == null },
         ).firstNotNullOfOrNull { raw -> audioCodec(raw)?.takeIf { it in AUDIO_CODECS } }
-        val reportedAtmos = codec == "eac3-joc" || (stream?.atmos != false && codec in setOf(null, "eac3") && (
+        val reportedAtmos = codec == "eac3-joc" || (codec == null && stream?.atmos != false && (
             stream?.atmos == true || match.isDolbyAtmos || ATMOS_HINT.containsMatchIn(
                 "$qualityText ${stream?.audioMode.orEmpty()} ${stream?.audioModes?.joinToString(" ").orEmpty()}",
             )
@@ -358,6 +413,9 @@ object MusicAddons {
             ?: BIT_DEPTH_LABEL.find(qualityText)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 8..64 }
         val bitrateKbps = stream?.bitrate?.let { if (it > 3_000) it / 1000 else it }?.positiveInt()
             ?: KBPS_LABEL.find(qualityText)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+        val channels = listOf(stream?.channels, stream?.channelCount, match.channels, match.channelCount)
+            .firstNotNullOfOrNull { value -> value?.positiveInt()?.takeIf { count -> count in 1..64 && value == count.toDouble() } }
+            ?: CHANNELS_LABEL.find(qualityText)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..64 }
         val reportedQuality = listOf(stream?.quality, stream?.streamQuality, stream?.audioQuality, match.audioQuality)
             .firstOrNull { !it.isNullOrBlank() }
         val format = listOfNotNull(
@@ -376,6 +434,7 @@ object MusicAddons {
             bitrateKbps = bitrateKbps,
             isDolbyAtmos = reportedAtmos,
             manifestMimeType = manifestMimeType,
+            channels = channels,
         )
     }
 
@@ -388,11 +447,8 @@ object MusicAddons {
     }
 
     /** Keep the provider's Atmos default; disabling it always pins the hint off. */
-    internal fun requestParams(addon: MusicAddon, atmos: Boolean): Map<String, String> = when {
-        atmos -> mapOf(ATMOS to "auto") + addon.params
-        ATMOS in addon.params -> addon.params + (ATMOS to "0")
-        else -> addon.params
-    }
+    internal fun requestParams(addon: MusicAddon, atmos: Boolean): Map<String, String> =
+        if (atmos) mapOf(ATMOS to "auto") + addon.params else addon.params + (ATMOS to "0")
 
     internal fun searchQuery(title: String, artists: List<String>): String =
         "${title.replace(FEATURING, "")} ${artists.firstOrNull().orEmpty()}".trim()
