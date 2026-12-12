@@ -22,8 +22,31 @@ data class AudioQualityInfo(
     val measured: PlayedAudio? = null,
     val reportedAtmos: Boolean = false,
     val manifestMimeType: String? = null,
+    val loudnessDb: Double? = null,
 ) {
     enum class Tier { UNKNOWN, DOLBY_ATMOS, HI_RES, LOSSLESS, HIGH_QUALITY, LOSSY }
+
+    private val reportedTier: Boolean
+        get() = audioCodec(measured?.mimeType) == null || when (tier) {
+            Tier.HI_RES -> (measured?.bitDepth ?: 0) <= 16 && (measured?.sampleRateHz ?: 0) <= 48_000
+            Tier.HIGH_QUALITY -> (measured?.bitrateKbps ?: 0) < 256
+            else -> false
+        }
+
+    /** Short enough for the seek bar. Reserve format claims for streams with codec evidence. */
+    val badge: String
+        get() {
+            val text = when (tier) {
+                Tier.HI_RES -> "Hi-Res"
+                Tier.LOSSLESS -> "Lossless"
+                Tier.DOLBY_ATMOS -> "Dolby Atmos"
+                Tier.HIGH_QUALITY -> "High quality"
+                Tier.LOSSY -> return label
+                Tier.UNKNOWN -> return "Audio details"
+            }
+            if (reportedTier) return "$text · reported"
+            return if (tier == Tier.HI_RES && sampleRateHz != null) "$text · ${formatSampleRate(sampleRateHz)}" else text
+        }
 
     val label: String
         get() {
@@ -35,12 +58,6 @@ data class AudioQualityInfo(
                 Tier.HIGH_QUALITY -> "High quality"
                 Tier.LOSSY -> listOfNotNull(codec.takeIf { it.isNotBlank() }, bitrateKbps?.let { "$it kbps" }).joinToString(" · ")
             }
-            // A server label is not a decoder measurement, nor proof of bit-perfect/spatial output.
-            val reportedTier = audioCodec(measured?.mimeType) == null || when (tier) {
-                Tier.HI_RES -> (measured?.bitDepth ?: 0) <= 16 && (measured?.sampleRateHz ?: 0) <= 48_000
-                Tier.HIGH_QUALITY -> (measured?.bitrateKbps ?: 0) < 256
-                else -> false
-            }
             return if (tier != Tier.UNKNOWN && reportedTier) "$quality (reported)" else quality
         }
 }
@@ -51,6 +68,7 @@ fun audioQualityOf(
     reported: PlayedAudio? = null,
     played: PlayedAudio? = null,
     source: String = "YouTube Music",
+    loudnessDb: Double? = null,
 ): AudioQualityInfo? {
     if (addonStream == null && reported == null && played == null) return null
     val report = (addonStream?.let {
@@ -83,10 +101,13 @@ fun audioQualityOf(
         measured = measured,
         reportedAtmos = addonStream?.isDolbyAtmos == true,
         manifestMimeType = addonStream?.manifestMimeType,
+        loudnessDb = loudnessDb?.takeIf { addonStream == null && it.isFinite() },
     )
 }
 
-private val LOSSLESS_CODECS = setOf("flac", "alac", "wav", "pcm", "ape", "aiff")
+internal val LOSSLESS_CODECS = setOf("flac", "alac", "wav", "pcm", "ape", "aiff")
+
+internal fun formatSampleRate(hz: Int) = "${(hz / 1000.0).toString().removeSuffix(".0")} kHz"
 
 private fun PlayedAudio.valid() = copy(
     bitDepth = bitDepth?.takeIf { it in 8..64 },
@@ -104,7 +125,7 @@ internal fun audioCodec(raw: String?): String? {
         "audio/flac", "audio/x-flac" -> "flac"
         "audio/alac" -> "alac"
         "audio/wav", "audio/x-wav", "wave" -> "wav"
-        "audio/raw", "araw" -> "pcm"
+        "audio/raw", "araw", "s16l", "s16b", "s24l", "s24b", "s32l", "s32b", "f32l", "f32b", "f64l", "f64b", "u8", "s8" -> "pcm"
         "audio/mpeg", "mpga" -> "mp3"
         "audio/aac", "audio/mp4a-latm" -> "aac"
         "audio/opus" -> "opus"

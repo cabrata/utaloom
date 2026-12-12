@@ -27,7 +27,9 @@ Both platforms compile the same Utaloom UI, library, extraction, lyrics and List
 - Player with queue, shuffle, repeat, personalized song radio, sleep timer, volume normalization, native equalizer, speed and pitch controls
 - Preloaded transitions with crossfade and reduced-gap playback; silence analysis for downloaded audio
 - Save the displayed queue as a local playlist
-- Native full-screen player that hides the window title bar and system taskbar. Use the full-screen button or F11, and Esc to exit
+- Home, search, library and settings adapt to the window. Wider windows place navigation on the left and give the bottom player a longer timeline
+- Press F11 with a song loaded and Esc to return to the previous view. The Windows player reuses a borderless window while a song is loaded to keep scale and placement stable
+- Click the cover for lyrics or swipe it left or right for the next or previous song. In landscape, lyrics and queue use the artwork area so playback controls stay in place. **Expand lyrics** gives the words more space
 - Spotify Canvas: muted video loops in the expanded player, with a first-frame fade and cover-art fallback. Sign in under **Settings → Spotify (Canvas)** and enable **Spotify Canvas**. The player also has a Canvas toggle
 - Synced lyrics with word-by-word (karaoke) highlighting. Providers: lrc.red, BetterLyrics, LrcLib, KuGou, Paxsenix, LyricsPlus (off by default), Zemer, YouTube subtitles, YouTube Music. They are tried in order with fallback, and you can reorder or toggle them in Settings → Lyrics providers
 - Offline lyrics romanization for Japanese (Romaji), Korean (Romaja), Chinese (Pinyin), Hindi, Punjabi and the Cyrillic-script languages (Russian, Ukrainian, Serbian, Bulgarian, Belarusian, Kyrgyz, Macedonian), with per-language toggles and an optional "romanization as main line" mode
@@ -36,8 +38,8 @@ Both platforms compile the same Utaloom UI, library, extraction, lyrics and List
 - Explicit non-destructive imports of YouTube liked songs and saved collections; optional future like/unlike sync with account-isolated pending changes
 - Download-only mode, independent download quality, auto-download for new likes, cancellation and storage management
 - Cached lyrics offline, per-song timing adjustments, RTL lyrics, text sharing and PNG export
-- Audio quality/pipeline details distinguish source reports from selected VLC track metadata; native output-device selection
-- BitChord-compatible music add-ons, including supported HTTPS HLS/DASH and provider-reported Dolby Atmos formats, with YouTube fallback
+- Audio pipeline with separate provider and VLC track details, quality controls and native output-device selection
+- BitChord-compatible music add-ons with Hi-Res lossless and Dolby Atmos preferences, direct audio and supported HTTPS HLS/DASH streams
 - **Listen Together**: listen in sync with friends in a shared room
 - Material and Utaloom Glass interface choices, artwork-based accents, system/light/dark/black themes
 - Categorized, searchable Settings with desktop navigation and a compact category picker
@@ -45,6 +47,16 @@ Both platforms compile the same Utaloom UI, library, extraction, lyrics and List
 - Last.fm and ListenBrainz opt-in scrobbling with persistent offline retry; Discord Rich Presence
 - System tray, media keys, global keyboard shortcuts, mini player, Dynamic Island and MPRIS on Linux
 - Portable library/settings backups with credential exclusion and merge-only restore
+
+## Hi-Res and Dolby Atmos
+
+1. Enable a compatible add-on in **Settings → Music sources**. Playback starts with YouTube Music. **Automatic**, **Lossless** and **Hi-Res lossless** check add-ons in the background, then switch at the current position only when a better matching stream is ready. Failed upgrades leave the original audio playing.
+2. Enable **Prefer Dolby Atmos** to try Atmos mixes before stereo. Turn it off to prioritize stereo Hi-Res. **Hi-Res lossless** requests the highest advertised option within each source's quality limit. **High (YouTube)** and **Low (YouTube)** bypass add-ons.
+3. Open **Audio details** in the player to inspect the source, selected VLC track and volume normalization. For a solo online stream, **Reload track** reloads at the current position. Spatial rendering depends on the source, decoder and output device.
+
+**Settings → Downloads & storage → Hi-Res FLAC** independently prefers direct FLAC files from add-ons that allow downloads. The downloader checks the FLAC header and can fall back to YouTube High. Existing downloads keep their original format.
+
+**Settings → Player & audio → Loudness target** offers −19, −14, −11 and −7 LUFS when normalization is on. It attenuates louder tracks using available YouTube loudness data and leaves quieter tracks alone. Click the audio format beside the seek bar to see the adjustment in dB. Switch off **Volume normalization** there to restore the original level without reloading the track.
 
 ## Install
 
@@ -54,7 +66,7 @@ Desktop uses **libVLC**, supplied by the installer/package manager:
 
 | Package | VLC |
 |---------|-----|
-| Windows `.msi` | Bundled inside the installer |
+| Windows `.msi` or `.exe` | Bundled inside the installer |
 | `.deb` (Debian/Ubuntu) | Pulled in automatically by `sudo apt install ./utaloom_*.deb` |
 | `.rpm` (Fedora) | Pulled in automatically by `sudo dnf install ./utaloom-*.rpm` (needs [RPM Fusion](https://rpmfusion.org/Configuration) for some codecs) |
 | Other / run from source | Install VLC (`sudo pacman -S vlc`, etc.) |
@@ -119,6 +131,7 @@ Requires JDK 21 and VLC 64-bit. Run the Windows installer tasks on Windows, with
 ./gradlew :app:run                 # run
 ./gradlew :shared:jvmTest :app:test # parser, validation and codec tests
 ./gradlew :app:playerSmoke         # real native VLC paused-load/play/seek/pause check
+./gradlew :app:packagedFullscreenTest # Windows only, exercises a local copy of the EXE with an isolated profile
 ./gradlew :app:networkSmoke        # live YouTube playback, download and offline playback check
 ./gradlew :app:lyricsProbe         # asks every lyrics provider for one song (live network)
 ./gradlew :app:ltProbe             # live host/guest check against configured test server
@@ -142,7 +155,7 @@ Project layout:
 
 Android and desktop remain separate applications. Current Android reference: **v1.10.0**, commit `3d5f33a`. See [Android parity notes](docs/android-parity.md) for implemented ports and platform limits.
 
-Not implemented: Android home-screen widgets, Quick Settings tiles, music alarms, song recognition, Chromecast, full bidirectional playlist editing, Android database ZIP import, and automatic metered/Wi-Fi detection. The Glass interface adapts Android's visual language to desktop; Android runtime shaders and system sheets are not copied.
+Desktop lacks Android home-screen widgets, Quick Settings tiles, Chromecast, full bidirectional playlist editing, Android database ZIP import and automatic metered/Wi-Fi detection. The Glass interface adapts Android's visual language to desktop Compose.
 
 Silence detection analyzes downloaded tracks and reuses confirmed ranges on replay, not live streaming PCM. Preloading reduces transition gaps but does not promise sample-perfect gapless playback. Codec/Atmos labels describe reported or selected encoded audio, not verified spatial rendering or bit-perfect output. Encore cannot reconstruct per-track yearly rankings from older lifetime totals.
 

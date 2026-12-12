@@ -83,10 +83,14 @@ class ThemeColorTest {
                             readable(scheme.onSurfaceVariant, surface, "onSurfaceVariant/$name")
                         }
                         if (style == "glass") {
-                            // Frosting uses 92% neutral scrim; verify both extreme artwork backdrops.
+                            // Verify the actual 88% scrim and reflection over both extreme artwork backdrops.
                             listOf(Color.Black, Color.White).forEach { cover ->
-                                val chrome = scheme.surfaceContainerLow.copy(alpha = 0.92f).compositeOver(cover)
-                                readable(scheme.onSurfaceVariant, chrome, "onSurfaceVariant/glassChrome($cover)")
+                                val chrome = scheme.surfaceContainerLow.copy(alpha = 0.88f).compositeOver(cover)
+                                val reflection = Color.White.copy(alpha = if (dark || black) 0.04f else 0.32f).compositeOver(chrome)
+                                readable(scheme.onSurface, reflection, "onSurface/glassChrome($cover)")
+                                readable(scheme.onSurfaceVariant, reflection, "onSurfaceVariant/glassChrome($cover)")
+                                val player = cover.copy(alpha = 0.09f).compositeOver(scheme.background)
+                                readable(scheme.onSurfaceVariant, player, "onSurfaceVariant/playerBackdrop($cover)")
                             }
                         }
                     }

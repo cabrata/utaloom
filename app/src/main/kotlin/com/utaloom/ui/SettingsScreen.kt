@@ -6,6 +6,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Colorize
+import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.Gradient
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,6 +34,7 @@ import com.utaloom.data.SavedAccounts
 import com.utaloom.data.Stores
 import com.utaloom.platform.WebLogin
 import com.utaloom.playback.Player
+import com.utaloom.playback.LoudnessLevel
 import com.utaloom.shared.cookieError
 import com.utaloom.innertube.YouTube
 import com.utaloom.innertube.models.YouTubeLocale
@@ -131,6 +138,7 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
         }
     }
     SettingsNavigation(isMobile, initialCategory) { category ->
+        val glass = isUtaloomGlass
         VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (category) {
                 SettingsCategory.ACCOUNTS -> {
@@ -187,27 +195,45 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                 }
                 SettingsCategory.APPEARANCE -> {
                     item {
-                        SettingsGroup("Theme") {
-                            SettingsChoice("App style", "Choose Material or the Utaloom Glass interface.", s.appStyle, listOf("material" to "Material", "glass" to "Utaloom Glass")) { v -> Stores.settings.update { it.copy(appStyle = v) } }
-                            SettingsChoice("Theme", "Follow your system or choose a fixed appearance.", s.darkMode, listOf("system" to "System", "dark" to "Dark", "light" to "Light", "black" to "Black")) { v -> Stores.settings.update { it.copy(darkMode = v) } }
-                            SettingsToggle("Dynamic color", "Use the current track artwork for the app accent color.", s.dynamicColor) { v -> Stores.settings.update { it.copy(dynamicColor = v) } }
+                        SettingsGroup("Theme", withIcons = true) {
+                            SettingsChoice("App style", if (glass) "" else "Choose Material or the Utaloom Glass interface.",
+                                s.appStyle, listOf("material" to "Material", "glass" to "Utaloom Glass"),
+                                glassIcon = Icons.Default.Palette) { v -> Stores.settings.update { it.copy(appStyle = v) } }
+                            SettingsChoice("Theme", if (glass) "" else "Follow your system or choose a fixed appearance.",
+                                s.darkMode, listOf("system" to "System", "dark" to "Dark", "light" to "Light", "black" to "Black"),
+                                glassIcon = Icons.Default.Contrast) { v -> Stores.settings.update { it.copy(darkMode = v) } }
+                            SettingsToggle("Dynamic color",
+                                if (glass) "Match the accent to the cover art." else "Use the current track artwork for the app accent color.",
+                                s.dynamicColor, glassIcon = Icons.Default.Colorize) { v -> Stores.settings.update { it.copy(dynamicColor = v) } }
                         }
                     }
                     item {
-                        SettingsGroup("Player") {
-                            SettingsChoice("Player background", "Canvas needs a Spotify sign-in and an available video loop. Otherwise cover art is shown.", s.playerBackgroundStyle,
-                                listOf("theme" to "Theme color", "gradient" to "Artwork gradient", "blur" to "Blurred artwork", "canvas" to "Spotify Canvas")) { v -> Stores.settings.update { it.copy(playerBackgroundStyle = v) } }
-                            SettingsToggle("Spotify Canvas", "Allow muted video loops where the selected player background supports them. Sign in under Accounts & integrations.", s.spotifyCanvasEnabled) { v -> Stores.settings.update { it.copy(spotifyCanvasEnabled = v) } }
-                            SettingsToggle("Preview lyrics", "Show upcoming lyric lines in the player. Full lyrics remain available.", s.showLyricsPreview) { v -> Stores.settings.update { it.copy(showLyricsPreview = v) } }
+                        SettingsGroup("Player", withIcons = true) {
+                            SettingsChoice("Player background",
+                                if (glass) "" else "Canvas needs a Spotify sign-in and an available video loop. Otherwise cover art is shown.",
+                                s.playerBackgroundStyle, listOf("theme" to "Theme color", "gradient" to "Artwork gradient",
+                                    "blur" to "Blurred artwork", "canvas" to "Spotify Canvas"),
+                                glassIcon = Icons.Default.Gradient) { v -> Stores.settings.update { it.copy(playerBackgroundStyle = v) } }
+                            SettingsToggle("Spotify Canvas", when {
+                                !glass -> "Allow muted video loops where the selected player background supports them. Sign in under Accounts & integrations."
+                                s.spotifySpDc == null -> "Sign in under Accounts & integrations to play muted loops."
+                                s.playerBackgroundStyle != "canvas" -> "Choose Spotify Canvas as the player background to see loops."
+                                else -> "Play muted loops when available, or show cover art."
+                            }, s.spotifyCanvasEnabled, glassIcon = Icons.Default.SmartDisplay) { v -> Stores.settings.update { it.copy(spotifyCanvasEnabled = v) } }
+                            SettingsToggle("Preview lyrics",
+                                if (glass) "Show upcoming lines in the player." else "Show upcoming lyric lines in the player. Full lyrics remain available.",
+                                s.showLyricsPreview, glassIcon = Icons.Default.Lyrics) { v -> Stores.settings.update { it.copy(showLyricsPreview = v) } }
                         }
                     }
                 }
                 SettingsCategory.PLAYBACK -> {
                     item {
                         SettingsGroup("Audio quality") {
-                            SettingsChoice("Audio quality", "Automatic and Add-on / lossless try configured add-ons, then YouTube. High and Low use YouTube only. Applies to the next track; download quality is separate.", s.audioQuality,
-                                listOf("AUTO" to "Automatic", "LOSSLESS" to "Add-on / lossless", "HIGH" to "High (YouTube)", "LOW" to "Low (YouTube)")) { v -> Stores.settings.update { it.copy(audioQuality = v) } }
-                            SettingsToggle("Volume normalization", "Reduce volume differences between tracks. Applies when loading the next track.", s.normalizeVolume) { v -> Stores.settings.update { it.copy(normalizeVolume = v) } }
+                            StreamingPreferences(s)
+                            SettingsActionRow("Music sources", "Add a provider or set its quality limit.") { Nav.go(Screen.SettingsPage("SOURCES")) }
+                            SettingsToggle("Volume normalization", "Lower louder tracks using YouTube loudness data. Turn off to hear the original level immediately.", s.normalizeVolume) { v -> Stores.settings.update { it.copy(normalizeVolume = v) } }
+                            if (s.normalizeVolume) SettingsChoice("Loudness target", "Lowers louder tracks without boosting quiet ones.", s.loudnessLevel,
+                                LoudnessLevel.entries.map { it.name to "${it.label} · ${it.targetLufs} LUFS" }) { v -> Stores.settings.update { it.copy(loudnessLevel = v) } }
                         }
                     }
                     item { PlaybackSettings() }
@@ -233,7 +259,7 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                             fun Controls() {
                                 IconButton({ move(i - 1) }, enabled = i > 0) { Icon(Icons.Default.ArrowUpward, "Move $p up") }
                                 IconButton({ move(i + 1) }, enabled = i < order.lastIndex) { Icon(Icons.Default.ArrowDownward, "Move $p down") }
-                                Switch(p !in s.lyricsDisabled, { on -> Stores.settings.update { it.copy(lyricsDisabled = if (on) it.lyricsDisabled - p else it.lyricsDisabled + p) } },
+                                SettingsSwitch(p !in s.lyricsDisabled, { on -> Stores.settings.update { it.copy(lyricsDisabled = if (on) it.lyricsDisabled - p else it.lyricsDisabled + p) } },
                                     Modifier.semantics { contentDescription = "Enable $p lyrics" })
                             }
                             BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {

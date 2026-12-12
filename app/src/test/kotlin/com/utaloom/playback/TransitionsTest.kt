@@ -3,6 +3,8 @@ package com.utaloom.playback
 import com.utaloom.data.Song
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.math.log10
+import kotlin.math.pow
 
 class TransitionsTest {
     private val songs = listOf(Song("one", "One", listOf("Artist")), Song("two", "Two", listOf("Artist")))
@@ -28,6 +30,19 @@ class TransitionsTest {
         assertEquals(2, persistedQueueSnapshot(duplicate).index)
     }
 
+    @Test fun fullSliderAppliesTheRequestedDbOnceAndPreservesUnprocessedVolume() {
+        for (db in listOf(1.0, 3.0, 6.0, 9.0, 12.0, 18.0)) {
+            val output = transitionVolume(100, false, LoudnessLevel.AGGRESSIVE.gain(db), 1.0)
+            assertEquals("DirectSound attenuation for $db dB", -db, 60 * log10(output / 100.0), 0.25)
+        }
+        for (volume in 0..100) {
+            assertEquals(volume, transitionVolume(volume, false, 1.0, 1.0))
+            assertEquals(0, transitionVolume(volume, true, 1.0, 1.0))
+            assertEquals(0, transitionVolume(volume, false, 0.0, 1.0))
+            assertTrue(transitionVolume(volume, false, 2.0, 1.0) <= volume)
+        }
+    }
+
     @Test fun crossfadeBlendsBothTracksInsteadOfSkippingTheirEnds() {
         for (step in 0..10) {
             val fraction = step / 10.0
@@ -35,10 +50,11 @@ class TransitionsTest {
             val outgoing = transitionVolume(80, false, 1.0, 1.0 - fraction)
             assertTrue(incoming in 0..80)
             assertTrue(outgoing in 0..80)
-            assertTrue(incoming + outgoing in 79..80)
+            // Check summed amplitudes after the VLC volume curve, not the two slider numbers.
+            assertEquals(1.0, (incoming / 80.0).pow(3) + (outgoing / 80.0).pow(3), 0.03)
             assertEquals(0, transitionVolume(80, true, 1.0, fraction))
         }
-        assertEquals(20, transitionVolume(80, false, 0.5, 0.5))
+        assertEquals(0.25, (transitionVolume(80, false, 0.5, 0.5) / 80.0).pow(3), 0.01)
         assertEquals(100, transitionVolume(500, false, 1.0, 2.0))
         assertEquals(0, transitionVolume(-1, false, 1.0, 0.5))
     }

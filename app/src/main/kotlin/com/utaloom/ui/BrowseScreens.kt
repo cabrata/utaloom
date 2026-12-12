@@ -11,9 +11,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
@@ -26,14 +29,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.utaloom.data.Library
 import com.utaloom.data.SavedRef
 import com.utaloom.data.Song
@@ -58,6 +66,7 @@ private fun <T> load(key: Any?, loader: suspend () -> Result<T>): State<Result<T
 @Composable
 fun HomeScreen(preview: HomePage? = null) {
     val settings by Stores.settings.state.collectAsState()
+    val glass = isUtaloomGlass
     var refresh by remember { mutableIntStateOf(0) }
     if (settings.offlineMode && preview == null) return SongListScreen("Offline downloads", "downloads")
     val result by load(listOf(settings.cookie, settings.contentLanguage, settings.contentCountry, refresh, preview)) {
@@ -74,20 +83,26 @@ fun HomeScreen(preview: HomePage? = null) {
                 ?: sections.firstOrNull { it.items.all { item -> item is SongItem } }
             val listening = sections.firstOrNull { it !== picks && it.title.equals("Keep listening", true) }
             val history = lib.history.filter { !settings.hideExplicit || !it.explicit }.take(12).map { it.toSongItem() }
-            // Screenshot rhythm: compact picks, then three artwork columns. Shell owns Home's title and actions.
+            // Fill the content pane, including when a queue or lyrics panel opens alongside it.
             VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)) {
                 val chips = page.chips.orEmpty().filter { it.endpoint != null }
                 if (chips.isNotEmpty()) item {
-                    HScrollRow(PaddingValues(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
-                        items(chips) { chip ->
-                            val interaction = rememberControlInteraction()
-                            FilledTonalButton(
-                                { chip.endpoint?.let { Nav.go(Screen.Browse(chip.title, it)) } },
-                                Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape),
-                                shape = CircleShape, interactionSource = interaction,
-                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface),
-                            ) { Text(chip.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val edge = if (glass) glassGutter(maxWidth) else 16.dp
+                        val limit = maxWidth - edge * 2
+                        HScrollRow(PaddingValues(horizontal = edge), Arrangement.spacedBy(8.dp)) {
+                            items(chips) { chip ->
+                                val open: () -> Unit = { chip.endpoint?.let { Nav.go(Screen.Browse(chip.title, it)) } }
+                                if (glass) GlassCatalogAction(chip.title, open, Modifier.widthIn(max = limit))
+                                else {
+                                    val interaction = rememberControlInteraction()
+                                    FilledTonalButton(open, Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape),
+                                        shape = CircleShape, interactionSource = interaction,
+                                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface),
+                                    ) { Text(chip.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                }
+                            }
                         }
                     }
                 }
@@ -95,9 +110,13 @@ fun HomeScreen(preview: HomePage? = null) {
                     val songs = picks.items.filterIsInstance<SongItem>().map { it.toSong() }
                     item {
                         SectionTitle("Quick picks") {
-                            val interaction = rememberControlInteraction()
-                            OutlinedButton({ Player.playQueue(songs, title = "Quick picks") }, Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape),
-                                shape = CircleShape, interactionSource = interaction, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) { Text("Play all") }
+                            val playAll = { Player.playQueue(songs, title = "Quick picks") }
+                            if (glass) GlassCatalogAction("Play all", playAll, icon = Icons.Default.PlayArrow)
+                            else {
+                                val interaction = rememberControlInteraction()
+                                OutlinedButton(playAll, Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape),
+                                    shape = CircleShape, interactionSource = interaction, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) { Text("Play all") }
+                            }
                         }
                     }
                     item { QuickPicks(songs) }
@@ -126,14 +145,21 @@ fun HomeScreen(preview: HomePage? = null) {
 }
 
 @Composable
-private fun QuickPicks(songs: List<Song>) {
-    val player by Player.state.collectAsState()
+internal fun QuickPicks(songs: List<Song>) {
+    val player = playerControls()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columnWidth = if (maxWidth < 720.dp) (maxWidth - 40.dp).coerceAtLeast(0.dp) else (maxWidth / 2 - 24.dp).coerceAtMost(440.dp)
-        HScrollRow(PaddingValues(horizontal = 8.dp), Arrangement.spacedBy(8.dp)) {
-            items(songs.chunked(4)) { column ->
+        val groups = remember(songs) { songs.chunked(4) }
+        val columns = (maxWidth / (338.dp * LocalDensity.current.fontScale)).toInt().coerceIn(1, groups.size.coerceAtLeast(1))
+        val glass = isUtaloomGlass
+        val edge = if (glass) (glassGutter(maxWidth) - 16.dp) else 8.dp
+        val columnWidth = if (columns == 1 && groups.size > 1) (maxWidth - 40.dp).coerceAtLeast(0.dp)
+            else (maxWidth - edge * 2 - 8.dp * (columns - 1)) / columns
+        val thumbnail = (maxWidth * 0.05f).coerceIn(48.dp, if (glass) 56.dp else 72.dp)
+        HScrollRow(PaddingValues(horizontal = edge), Arrangement.spacedBy(8.dp)) {
+            items(groups) { column ->
                 Column(Modifier.width(columnWidth)) {
-                    column.forEach { song -> SongRow(song, { Player.playRadio(song) }, playing = player.current?.id == song.id) }
+                    column.forEach { song -> SongRow(song, { Player.playRadio(song) }, playing = player.current?.id == song.id,
+                        thumbnailSize = thumbnail) }
                 }
             }
         }
@@ -142,10 +168,28 @@ private fun QuickPicks(songs: List<Song>) {
 
 @Composable
 private fun ListeningGrid(items: List<YTItem>) {
+    if (isUtaloomGlass) {
+        // Android shows one or two rows, letting the rest scroll horizontally with the shelf.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val edge = glassGutter(maxWidth) - 8.dp
+            val available = maxWidth - edge * 2
+            val width = available / artworkColumns(available, LocalDensity.current.fontScale)
+            val columns = remember(items) { items.chunked(if (items.size > 6) 2 else 1) }
+            HScrollRow(PaddingValues(horizontal = edge)) {
+                items(columns) { column ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        column.forEach { ItemCard(it, width, showPlayOverlay = true) }
+                    }
+                }
+            }
+        }
+        return
+    }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-        val width = maxWidth / 3
+        val columns = artworkColumns(maxWidth, LocalDensity.current.fontScale).coerceAtMost(items.size.coerceAtLeast(3))
+        val width = (maxWidth / columns).coerceAtMost(340.dp)
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items.chunked(3).forEach { row ->
+            items.chunked(columns).forEach { row ->
                 Row(Modifier.fillMaxWidth()) {
                     row.forEach { item -> ItemCard(item, width = width, showPlayOverlay = true) }
                 }
@@ -157,6 +201,7 @@ private fun ListeningGrid(items: List<YTItem>) {
 @Composable
 fun ExploreScreen() {
     val settings by Stores.settings.state.collectAsState()
+    val glass = isUtaloomGlass
     if (settings.offlineMode) return OfflineNotice("Explore needs a connection")
     val result by load(Unit) { YouTube.explore() }
     val charts by load("charts") { YouTube.getChartsPage() }
@@ -164,16 +209,21 @@ fun ExploreScreen() {
     if (result == null) return Loading()
     if (page == null) return ErrorBox(result?.exceptionOrNull()?.message ?: "Explore unavailable")
     VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-        item { Text("Explore", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(24.dp)) }
+        if (!glass) item { Text("Explore", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(24.dp)) }
         carousel("New releases", page.newReleaseAlbums)
         if (page.moodAndGenres.isNotEmpty()) {
             item { SectionTitle("Moods & genres") }
             item {
-                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-                    val tileWidth = if (maxWidth < 410.dp * LocalDensity.current.fontScale) maxWidth else 200.dp
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val edge = if (glass) glassGutter(maxWidth) else 24.dp
+                    val available = maxWidth - edge * 2
+                    val columns = ((available + 10.dp) / (210.dp * LocalDensity.current.fontScale)).toInt().coerceAtLeast(1)
+                    val tileWidth = (available - 10.dp * (columns - 1)) / columns
+                    FlowRow(Modifier.padding(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (glass) 2.dp else 10.dp)) {
                         page.moodAndGenres.forEach { m ->
-                            Surface(onClick = { Nav.go(Screen.Browse(m.title, m.endpoint)) }, shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            if (glass) GlassCatalogAction(m.title, { Nav.go(Screen.Browse(m.title, m.endpoint)) })
+                            else Surface(onClick = { Nav.go(Screen.Browse(m.title, m.endpoint)) }, shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                                 Row(Modifier.width(tileWidth).heightIn(min = 52.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.width(6.dp).fillMaxHeight().background(Color(m.stripeColor)))
                                     Text(m.title, Modifier.padding(16.dp), fontWeight = FontWeight.Medium)
@@ -201,6 +251,7 @@ private val SearchFilters = linkedMapOf<String, YouTube.SearchFilter?>(
 @Composable
 fun SearchScreen(query: String) {
     var filter by remember(query) { mutableStateOf("All") }
+    val glass = isUtaloomGlass
     val settings by Stores.settings.state.collectAsState()
     if (query.isBlank()) return SearchLanding()
     if (settings.offlineMode) return OfflineSearch(query)
@@ -209,12 +260,13 @@ fun SearchScreen(query: String) {
     var continuation by remember(query, filter) { mutableStateOf<String?>(null) }
     var loading by remember(query, filter) { mutableStateOf(true) }
     var error by remember(query, filter) { mutableStateOf<String?>(null) }
-    var more by remember { mutableStateOf(false) }
+    var more by remember(query, filter) { mutableStateOf(false) }
+    var retry by remember(query, filter) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val state = rememberLazyListState()
-    LaunchedEffect(query, filter) {
+    LaunchedEffect(query, filter, retry) {
         loading = true
-        Library.addSearch(query)
+        if (retry == 0) Library.addSearch(query)
         if (filter == "All") {
             val r = withContext(Dispatchers.IO) { YouTube.searchSummary(query, !settings.pauseSearchHistory) }
             all = r.getOrNull(); error = r.exceptionOrNull()?.message
@@ -224,50 +276,78 @@ fun SearchScreen(query: String) {
         }
         loading = false
     }
-    VScrollColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = 24.dp)) {
-        item { Text("Results for \"$query\"", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) }
-        item {
-            HScrollRow(PaddingValues(horizontal = 24.dp), Arrangement.spacedBy(8.dp)) {
-                items(SearchFilters.keys.toList()) { f -> FilterChip(selected = f == filter, onClick = { filter = f }, label = { Text(f) }) }
-            }
-        }
-        when {
-            loading -> item { Loading(Modifier.fillMaxWidth().height(80.dp)) }
-            error != null -> item { Text(error!!, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error) }
-            filter == "All" -> {
-                val summaries = all?.summaries.orEmpty()
-                if (summaries.isEmpty()) item { Text("No results", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                else {
-                    summaries.forEach { summary ->
-                        if (summary.items.all { it is SongItem }) {
-                            item { SectionTitle(summary.title) }
-                            items(summary.items.filterContent(settings)) { item ->
-                                val s = (item as SongItem).toSong()
-                                SongRow(s, { Player.playRadio(s) })
-                            }
-                        } else carousel(summary.title, summary.items.filterContent(settings))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val columns = (maxWidth / (420.dp * LocalDensity.current.fontScale)).toInt().coerceIn(1, 4)
+        val wide = maxWidth >= 900.dp
+        val edge = if (glass) glassGutter(maxWidth) else 24.dp
+        VScrollColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (wide) item { Text("Results for \"$query\"", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) }
+            item {
+                HScrollRow(PaddingValues(horizontal = edge), Arrangement.spacedBy(8.dp)) {
+                    items(SearchFilters.keys.toList()) { f ->
+                        if (glass) GlassCatalogAction(f, { filter = f }, selected = f == filter)
+                        else FilterChip(shape = CircleShape, selected = f == filter, onClick = { filter = f }, label = { Text(f) })
                     }
                 }
             }
-            else -> {
-                val visible = list.filterContent(settings)
-                if (visible.isEmpty()) item { Text("No results", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                else {
-                    items(visible) { ItemRow(it) }
-                    if (continuation != null) item {
-                        Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                            if (more) CircularProgressIndicator(Modifier.size(24.dp))
-                            else TextButton(onClick = {
-                                more = true
-                                scope.launch {
-                                    val r = withContext(Dispatchers.IO) { YouTube.searchContinuation(continuation!!, !settings.pauseSearchHistory) }
-                                    r.onSuccess { p -> list = list + p.items; continuation = p.continuation }.onFailure { error = it.message }
-                                    more = false
+            when {
+                loading -> item { Loading(Modifier.fillMaxWidth().height(80.dp)) }
+                glass && error != null -> item {
+                    Column(Modifier.padding(horizontal = edge, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Couldn't load search results. Check your connection and try again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        GlassCatalogAction("Retry", { retry++ }, icon = Icons.Default.Refresh)
+                    }
+                }
+                error != null -> item { Text(error!!, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error) }
+                filter == "All" -> {
+                    val summaries = all?.summaries.orEmpty().map { it.copy(items = it.items.filterContent(settings)) }.filter { it.items.isNotEmpty() }
+                    if (summaries.isEmpty()) item { Text("No results", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    else {
+                        summaries.forEach { summary ->
+                            if (summary.items.all { it is SongItem }) {
+                                val visible = summary.items
+                                item { SectionTitle(summary.title) }
+                                resultRows(visible.size, columns) { index ->
+                                    val s = (visible[index] as SongItem).toSong()
+                                    SongRow(s, { Player.playRadio(s) })
                                 }
-                            }) { Text("Load more") }
+                            } else carousel(summary.title, summary.items)
                         }
                     }
                 }
+                else -> {
+                    val visible = list.filterContent(settings)
+                    if (visible.isEmpty()) item { Text("No results", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    else {
+                        resultRows(visible.size, columns) { ItemRow(visible[it]) }
+                        if (continuation != null) item {
+                            Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                                if (more) CircularProgressIndicator(Modifier.size(24.dp))
+                                else TextButton(onClick = {
+                                    val token = continuation ?: return@TextButton
+                                    more = true
+                                    scope.launch {
+                                        val r = withContext(Dispatchers.IO) { YouTube.searchContinuation(token, !settings.pauseSearchHistory) }
+                                        r.onSuccess { p -> list = list + p.items; continuation = p.continuation }.onFailure { error = it.message }
+                                        more = false
+                                    }
+                                }) { Text("Load more") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Keep the same queue indices when results reflow at a different width.
+private fun androidx.compose.foundation.lazy.LazyListScope.resultRows(count: Int, columns: Int, cell: @Composable (Int) -> Unit) {
+    items((count + columns - 1) / columns) { row ->
+        Row(Modifier.fillMaxWidth()) {
+            repeat(columns) { column ->
+                val index = row * columns + column
+                Box(Modifier.weight(1f)) { if (index < count) cell(index) }
             }
         }
     }
@@ -277,18 +357,40 @@ fun SearchScreen(query: String) {
 private fun SearchLanding() {
     val library by Stores.library.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
+    val glass = isUtaloomGlass
+    val hint = if (settings.offlineMode) "Search downloaded music using the field above." else "Search songs, artists, albums and playlists using the field above."
+    if (glass && library.searchHistory.isEmpty()) return EmptyBox(hint, Icons.Default.Search)
     VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            Text(if (settings.offlineMode) "Search downloaded music using the field above." else "Search songs, artists, albums and playlists using the field above.",
-                Modifier.padding(horizontal = 20.dp, vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(hint, Modifier.padding(horizontal = 20.dp, vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (library.searchHistory.isNotEmpty()) {
             item { SectionTitle("Recent searches") }
             items(library.searchHistory, key = { it }) { recent ->
-                SettingsActionRow(recent, "Search again", icon = Icons.Default.Search, onClick = { Nav.go(Screen.Search(recent)) })
+                if (glass) {
+                    val interaction = rememberControlInteraction()
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(GlassButtonShape)
+                            .desktopControl(interaction)
+                            .clickable(interaction, LocalIndication.current, role = Role.Button, onClickLabel = "Search again") {
+                                Nav.go(Screen.Search(recent))
+                            }.padding(start = 8.dp, top = 3.dp, bottom = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Default.History, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(recent, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val remove = rememberControlInteraction()
+                        IconButton({ Library.removeSearch(recent) }, Modifier.size(44.dp).desktopControl(remove, CircleShape),
+                            interactionSource = remove) {
+                            Icon(Icons.Default.Close, "Remove $recent from search history", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                } else SettingsActionRow(recent, "Search again", icon = Icons.Default.Search, onClick = { Nav.go(Screen.Search(recent)) })
             }
             item {
-                TextButton({ Stores.library.update { it.copy(searchHistory = emptyList()) } }, Modifier.padding(horizontal = 12.dp)) { Text("Clear recent searches") }
+                TextButton({ Stores.library.update { it.copy(searchHistory = emptyList()) } }, Modifier.padding(horizontal = 12.dp)
+                    .pointerHoverIcon(PointerIcon.Hand)) { Text("Clear recent searches") }
             }
         }
     }
@@ -311,11 +413,14 @@ private fun OfflineSearch(query: String) {
     val songs = remember(library, query, settings.hideExplicit) {
         downloadedSongs(library).filter { (!settings.hideExplicit || !it.explicit) && "${it.title} ${it.artistText} ${it.album.orEmpty()}".contains(query.trim(), ignoreCase = true) }
     }
-    VScrollColumn(Modifier.fillMaxSize()) {
-        item { SectionTitle("Downloaded results for \"$query\"") }
-        item { Text("Offline mode: searching downloaded music on this device.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (songs.isEmpty()) item { Text("No downloaded songs match. Change your search or go online in Settings > Downloads.", Modifier.padding(24.dp)) }
-        itemsIndexed(songs, key = { _, song -> song.id }) { index, song -> SongRow(song, { Player.playQueue(songs, index, "Offline search") }) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val columns = (maxWidth / (420.dp * LocalDensity.current.fontScale)).toInt().coerceIn(1, 4)
+        VScrollColumn(Modifier.fillMaxSize()) {
+            item { SectionTitle("Downloaded results for \"$query\"") }
+            item { Text("Offline mode: searching downloaded music on this device.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (songs.isEmpty()) item { Text("No downloaded songs match. Change your search or go online in Settings > Downloads.", Modifier.padding(24.dp)) }
+            resultRows(songs.size, columns) { index -> SongRow(songs[index], { Player.playQueue(songs, index, "Offline search") }) }
+        }
     }
 }
 
@@ -324,16 +429,26 @@ fun ItemRow(item: YTItem, songs: List<Song>? = null, title: String? = null) {
     if (item is SongItem) SongRow(item.toSong(), { openItem(item, songs, title) })
     else if (item is EpisodeItem) SongRow(item.asSongItem().toSong(), { openItem(item) })
     else {
-        var menu by remember { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(10.dp)).clickable { openItem(item) }.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Thumb(item.thumbnail, 56.dp, if (item is ArtistItem) CircleShape else RoundedCornerShape(8.dp))
+        var menu by remember(item.id) { mutableStateOf(false) }
+        val glass = isUtaloomGlass
+        val interaction = rememberControlInteraction()
+        val shape = if (glass) GlassButtonShape else RoundedCornerShape(10.dp)
+        val inset = if (glass) 8.dp else 12.dp
+        Row(Modifier.fillMaxWidth().padding(horizontal = inset).clip(shape)
+            .then(if (glass) Modifier.desktopControl(interaction, shape) else Modifier)
+            .clickable(interaction, LocalIndication.current, role = Role.Button) { openItem(item) }.padding(inset),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (glass) 12.dp else 16.dp)) {
+            Thumb(item.thumbnail, if (glass) 48.dp else 56.dp, if (item is ArtistItem) CircleShape else RoundedCornerShape(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                 Text(item.subtitle(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box {
-                IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "More") }
+                val menuInteraction = rememberControlInteraction()
+                val control = if (glass) Modifier.size(44.dp).desktopControl(menuInteraction, CircleShape) else Modifier
+                IconButton({ menu = true }, control, interactionSource = menuInteraction) {
+                    Icon(if (glass) Icons.Default.MoreHoriz else Icons.Default.MoreVert, if (glass) "More actions for ${item.title}" else "More")
+                }
                 ItemMenu(item, menu) { menu = false }
             }
         }
@@ -384,6 +499,7 @@ fun CollectionHeader(
 ) {
     var addTo by remember(title) { mutableStateOf(false) }
     var expanded by remember(title) { mutableStateOf(false) }
+    val glass = isUtaloomGlass
     @Composable
     fun Details(modifier: Modifier, centered: Boolean) {
         Column(modifier, horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
@@ -391,11 +507,26 @@ fun CollectionHeader(
             Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,
                 textAlign = if (centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
                 modifier = Modifier.fillMaxWidth().semantics { heading() })
-            if (subtitle.isNotBlank()) Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (subtitle.isNotBlank()) Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = if (glass) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = if (centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start)
             Text(collectionSummary(songs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(4.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, if (centered) Alignment.CenterHorizontally else Alignment.Start), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            if (glass) {
+                GlassCatalogTransport(songs.isNotEmpty(),
+                    onPlay = { Player.playQueue(songs, title = title) },
+                    onShuffle = { Player.playQueue(songs, songs.indices.random(), title, shuffle = true) },
+                ) {
+                    if (onSave != null) GlassCatalogIcon(
+                        if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        if (saved) "Remove $title from device library" else "Save $title to device library",
+                        onSave, tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (onRadio != null || songs.isNotEmpty()) GlassCatalogIcon(Icons.Default.Radio, "Radio", {
+                        if (onRadio != null) onRadio() else songs.firstOrNull()?.let { Player.playRadio(it) }
+                    })
+                }
+            } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, if (centered) Alignment.CenterHorizontally else Alignment.Start), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 val playInteraction = rememberControlInteraction()
                 Button({ Player.playQueue(songs, title = title) }, Modifier.heightIn(min = 44.dp).desktopControl(playInteraction, CircleShape, songs.isNotEmpty()),
                     enabled = songs.isNotEmpty(), shape = CircleShape, interactionSource = playInteraction) {
@@ -416,7 +547,7 @@ fun CollectionHeader(
                 }
             }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, if (centered) Alignment.CenterHorizontally else Alignment.Start), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (onSave != null) {
+                if (!glass && onSave != null) {
                     val saveInteraction = rememberControlInteraction()
                     IconButton(onSave, Modifier.size(48.dp).desktopControl(saveInteraction, CircleShape), interactionSource = saveInteraction) {
                         Icon(if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -443,13 +574,15 @@ fun CollectionHeader(
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp)) {
-        val coverSize = minOf(280.dp, maxWidth * 0.72f)
+        val coverSize = minOf(if (glass) 240.dp else 280.dp, maxWidth * 0.72f)
+        val coverShape = if (glass) glassShape(16.dp) else RoundedCornerShape(8.dp)
+        val coverModifier = if (glass) Modifier.shadow(10.dp, coverShape) else Modifier
         // Android's large cover and centered metadata lead narrow screens; wide windows retain a compact header.
         if (maxWidth < 680.dp * LocalDensity.current.fontScale) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Thumb(thumbnail, coverSize, RoundedCornerShape(8.dp))
+            Thumb(thumbnail, coverSize, coverShape, coverModifier)
             Details(Modifier.fillMaxWidth(), centered = true)
         } else Row(horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
-            Thumb(thumbnail, 248.dp, RoundedCornerShape(8.dp))
+            Thumb(thumbnail, 248.dp, coverShape, coverModifier)
             Details(Modifier.weight(1f), centered = false)
         }
     }
@@ -471,10 +604,12 @@ private fun AccountSaveAction(
     val enabled = !settings.offlineMode && !settings.cookie.isNullOrBlank() && !busy
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box {
-            val interaction = rememberControlInteraction()
-            OutlinedButton({ menu = true }, Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape, enabled),
-                enabled = enabled, shape = CircleShape, interactionSource = interaction) {
-                Text(when { busy -> "Saving…"; settings.offlineMode -> "Online save unavailable"; settings.cookie.isNullOrBlank() -> "Sign in to save online"; else -> "YouTube Music" })
+            val label = when { busy -> "Saving…"; settings.offlineMode -> "Online save unavailable"; settings.cookie.isNullOrBlank() -> "Sign in to save online"; else -> "YouTube Music" }
+            if (isUtaloomGlass) GlassCatalogAction(label, { menu = true }, enabled = enabled, dropdown = enabled)
+            else {
+                val interaction = rememberControlInteraction()
+                OutlinedButton({ menu = true }, Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape, enabled),
+                    enabled = enabled, shape = CircleShape, interactionSource = interaction) { Text(label) }
             }
             DropdownMenu(menu, { menu = false }) {
                 // Account membership is not known for every browse result. Offer explicit commands, never infer it from local saves.
@@ -556,6 +691,62 @@ fun PlaylistScreen(id: String) {
     }
 }
 
+/** A full-width photo fades into the page behind the artist's name, as on Android.
+ * Wide panes put the image beside the controls so a square portrait keeps its face in view. */
+@Composable
+private fun GlassArtistHeader(
+    name: String,
+    thumbnail: String?,
+    onShuffle: (() -> Unit)?,
+    actions: @Composable () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val edge = glassGutter(maxWidth)
+        val page = MaterialTheme.colorScheme.background
+        val photo = !thumbnail.isNullOrBlank()
+        val sideBySide = photo && maxWidth >= 680.dp * LocalDensity.current.fontScale
+        val height = if (photo) minOf(maxWidth * 0.85f, 360.dp) else 0.dp
+        val imageWidth = minOf(maxWidth * 0.48f, 480.dp)
+        val contentWidth = if (sideBySide) maxWidth - imageWidth else maxWidth
+        val photoWidth = if (sideBySide) imageWidth else maxWidth
+        @Composable
+        fun Heading(modifier: Modifier) {
+            Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(name, style = MaterialTheme.typography.headlineLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).semantics { heading() })
+                if (onShuffle != null) {
+                    val interaction = rememberControlInteraction()
+                    FilledIconButton(onShuffle, Modifier.size(52.dp).desktopControl(interaction, CircleShape),
+                        shape = CircleShape, interactionSource = interaction) { Icon(Icons.Default.Shuffle, "Shuffle") }
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().heightIn(min = height)) {
+                if (photo) {
+                    val fade = if (sideBySide) Brush.horizontalGradient(0f to page, 0.35f to Color.Transparent)
+                        else Brush.verticalGradient(0.3f to Color.Transparent, 1f to page)
+                    Box(Modifier.align(Alignment.TopEnd).width(photoWidth).height(height)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)) {
+                        AsyncImage(hiRes(thumbnail, 1080), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                        Box(Modifier.matchParentSize().background(fade))
+                        if (sideBySide) Box(Modifier.matchParentSize().background(
+                            Brush.verticalGradient(0.7f to Color.Transparent, 1f to page)))
+                    }
+                }
+                Column(Modifier.align(if (sideBySide) Alignment.CenterStart else Alignment.BottomStart).width(contentWidth)) {
+                    val titleArea = if (photo && !sideBySide) {
+                        Modifier.background(Brush.verticalGradient(0f to Color.Transparent, 0.30f to page)).padding(top = 48.dp)
+                    } else Modifier
+                    Heading(titleArea.fillMaxWidth().padding(horizontal = edge, vertical = 12.dp))
+                    if (sideBySide) Box(Modifier.padding(horizontal = edge)) { actions() }
+                }
+            }
+            if (!sideBySide) Box(Modifier.padding(horizontal = edge)) { actions() }
+        }
+    }
+}
+
 @Composable
 fun ArtistScreen(id: String) {
     var refresh by remember(id) { mutableIntStateOf(0) }
@@ -571,21 +762,44 @@ fun ArtistScreen(id: String) {
     val saved = lib.savedArtists.any { it.id == a.artist.id }
     VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item {
+            val artist = a.artist
+            val play = { artist.playEndpoint?.let { Player.startRadio(it, artist.title) } ?: Player.playQueue(songs, title = artist.title) }
+            val shuffle = { artist.shuffleEndpoint?.let { Player.startRadio(it, artist.title) } ?: Player.playQueue(songs, songs.indices.random(), artist.title, shuffle = true) }
+            val toggleSaved = { Library.toggleSaved("artist", SavedRef(artist.id, artist.title, null, artist.thumbnail)) }
+            val canShuffle = artist.shuffleEndpoint != null || songs.isNotEmpty()
+            val canPlay = artist.playEndpoint != null || songs.isNotEmpty()
+            if (isUtaloomGlass) {
+                GlassArtistHeader(artist.title, artist.thumbnail, shuffle.takeIf { canShuffle }) {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (canPlay) GlassCatalogPlay(play, Modifier.widthIn(min = 112.dp))
+                        artist.radioEndpoint?.let { ep ->
+                            GlassCatalogAction("Radio", { Player.startRadio(ep, artist.title) }, icon = Icons.Default.Radio)
+                        }
+                        GlassCatalogAction(if (saved) "Saved on device" else "Save on device", toggleSaved,
+                            icon = if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder)
+                        AccountSaveAction(artist.id, "Subscribe on YouTube Music", "Unsubscribe on YouTube Music") { desired ->
+                            YouTube.subscribeChannel(artist.channelId ?: artist.id, desired)
+                        }
+                    }
+                }
+                return@item
+            }
             @Composable
             fun ArtistDetails(modifier: Modifier) {
                 Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text(a.artist.title, style = MaterialTheme.typography.headlineLarge, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (a.artist.playEndpoint != null || songs.isNotEmpty()) {
+                        if (canPlay) {
                             val interaction = rememberControlInteraction()
-                            Button({ a.artist.playEndpoint?.let { Player.startRadio(it, a.artist.title) } ?: Player.playQueue(songs, title = a.artist.title) },
+                            Button(play,
                                 Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape), shape = CircleShape, interactionSource = interaction) {
                                 Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Play")
                             }
                         }
-                        if (a.artist.shuffleEndpoint != null || songs.isNotEmpty()) {
+                        if (canShuffle) {
                             val interaction = rememberControlInteraction()
-                            OutlinedButton({ a.artist.shuffleEndpoint?.let { Player.startRadio(it, a.artist.title) } ?: Player.playQueue(songs, songs.indices.random(), a.artist.title, shuffle = true) },
+                            OutlinedButton(shuffle,
                                 Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape), shape = CircleShape, interactionSource = interaction) {
                                 Icon(Icons.Default.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle")
                             }
@@ -599,7 +813,7 @@ fun ArtistScreen(id: String) {
                     }
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val interaction = rememberControlInteraction()
-                        OutlinedButton({ Library.toggleSaved("artist", SavedRef(a.artist.id, a.artist.title, null, a.artist.thumbnail)) },
+                        OutlinedButton(toggleSaved,
                             Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape), shape = CircleShape, interactionSource = interaction) {
                             Icon(if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp)); Text(if (saved) "Saved on device" else "Save on device")

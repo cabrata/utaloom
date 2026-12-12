@@ -5,53 +5,131 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 
-val GlassGroupShape = RoundedCornerShape(28.dp)
-val GlassButtonShape = RoundedCornerShape(14.dp)
-
-/** Only navigation uses frosting. Actual cover art is blurred, never labels or a blank surface. */
 @Composable
-internal fun GlassChrome(artwork: String?, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+internal fun Modifier.headerButton(): Modifier {
+    if (!isUtaloomGlass) return size(48.dp)
     val colors = MaterialTheme.colorScheme
-    Box(modifier.clip(GlassGroupShape).background(colors.surfaceContainerLow)
-        .border(1.dp, colors.outlineVariant.copy(alpha = 0.65f), GlassGroupShape)) {
-        if (!artwork.isNullOrBlank()) AsyncImage(
-            artwork, null, Modifier.matchParentSize().blur(28.dp), contentScale = ContentScale.Crop,
-        )
-        Box(Modifier.matchParentSize().background(colors.surfaceContainerLow.copy(alpha = 0.92f)))
+    return size(44.dp).clip(CircleShape).background(colors.surfaceContainer)
+        .border(0.5.dp, glassRim(colors.surface.luminance() < 0.5f), CircleShape)
+}
+
+// Light strikes the upper left and catches the opposite edge of the glass.
+private fun glassRim(dark: Boolean) = Brush.linearGradient(
+    0f to Color.White.copy(alpha = if (dark) 0.34f else 0.92f),
+    0.31f to Color.White.copy(alpha = if (dark) 0.09f else 0.48f),
+    0.68f to Color.Black.copy(alpha = if (dark) 0.10f else 0.06f),
+    1f to Color.White.copy(alpha = if (dark) 0.22f else 0.84f),
+)
+
+internal const val GlassScrimAlpha = 0.88f
+internal fun glassHighlightAlpha(dark: Boolean) = if (dark) 0.04f else 0.32f
+
+/** Frosted playback and navigation controls share the player's cached, softened artwork. */
+@Composable
+internal fun GlassChrome(
+    modifier: Modifier = Modifier,
+    shape: Shape = GlassGroupShape,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < 0.5f
+    val artwork = LocalPlayerBackdrop.current
+    val rim = remember(dark) { glassRim(dark) }
+    val highlight = remember(dark) {
+        Brush.verticalGradient(0f to Color.White.copy(alpha = glassHighlightAlpha(dark)), 0.72f to Color.Transparent)
+    }
+    // Cached art supplies depth; the neutral scrim bounds contrast even on white album covers.
+    Box(modifier.shadow(8.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.11f),
+        spotColor = Color.Black.copy(alpha = 0.14f)).clip(shape).background(colors.surface)
+        .border(0.75.dp, rim, shape)) {
+        artwork?.draw(Modifier.matchParentSize(), 1f)
+        Box(Modifier.matchParentSize().background(colors.surfaceContainer.copy(alpha = GlassScrimAlpha)).background(highlight))
         content()
     }
 }
 
-/** Reuse native buttons and their semantics; add persistent keyboard focus and desktop hover affordance. */
+private class GlassFocusInput {
+    val pointerTarget = mutableStateOf<MutableInteractionSource?>(null)
+}
+private val LocalGlassFocusInput = staticCompositionLocalOf<GlassFocusInput?> { null }
+
+@Composable
+internal fun GlassFocusScope(content: @Composable () -> Unit) {
+    val input = remember { GlassFocusInput() }
+    CompositionLocalProvider(LocalGlassFocusInput provides input) {
+        Box(Modifier.onPreviewKeyEvent {
+            if (it.type == KeyEventType.KeyDown) input.pointerTarget.value = null
+            false
+        }, propagateMinConstraints = true) { content() }
+    }
+}
+
+/** Make focus visible for keyboard users without painting an accent ring after a mouse click. */
+@Composable
+internal fun Modifier.glassFocusBorder(
+    interaction: MutableInteractionSource,
+    shape: Shape,
+    color: Color,
+): Modifier {
+    val input = LocalGlassFocusInput.current ?: return this
+    val focused by interaction.collectIsFocusedAsState()
+    val visible = focused && input.pointerTarget.value !== interaction
+    return this.pointerInput(interaction, input) {
+        awaitPointerEventScope {
+            while (true) {
+                // Observe, but do not consume, the press before the control can take focus.
+                if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) {
+                    input.pointerTarget.value = interaction
+                }
+            }
+        }
+    }.then(if (visible) Modifier.border(2.dp, color, shape) else Modifier)
+}
+
+/** Reuse native buttons and their semantics; add keyboard focus and desktop hover affordance. */
 @Composable
 internal fun Modifier.desktopControl(
     interaction: MutableInteractionSource,
     shape: Shape = GlassButtonShape,
     enabled: Boolean = true,
+    focusColor: Color = MaterialTheme.colorScheme.primary,
 ): Modifier {
-    val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
-    return this.pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
-        .background(if (hovered && enabled) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f) else Color.Transparent, shape)
-        .border(if (focused) 2.dp else 0.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
+    val pressed by interaction.collectIsPressedAsState()
+    val colors = MaterialTheme.colorScheme
+    if (!enabled) return this
+    var result = pointerHoverIcon(PointerIcon.Hand)
+    if (pressed || hovered) result = result.background(colors.onSurface.copy(alpha = if (pressed) 0.14f else 0.07f), shape)
+    return result.glassFocusBorder(interaction, shape, focusColor)
 }
 
 @Composable

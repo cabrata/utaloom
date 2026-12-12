@@ -16,9 +16,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.utaloom.playback.AudioQualityInfo
+import com.utaloom.playback.LoudnessLevel
 import com.utaloom.playback.PlayedAudio
 import com.utaloom.playback.audioCodec
 import com.utaloom.playback.audioCodecLabel
+import com.utaloom.playback.formatSampleRate
 
 /** Source reports and selected-track metadata stay separate; libVLC exposes no OS mixer telemetry here. */
 @Composable
@@ -31,7 +33,11 @@ fun AudioPipelineDialog(
     speed: Float = 1f,
     pitch: Int = 0,
     equalizerEnabled: Boolean = false,
-    normalizationEnabled: Boolean = false,
+    normalization: LoudnessLevel? = null,
+    onNormalize: ((Boolean) -> Unit)? = null,
+    onReload: (() -> Unit)? = null,
+    preferences: (@Composable () -> Unit)? = null,
+    upgrading: Boolean = false,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -47,14 +53,37 @@ fun AudioPipelineDialog(
                     loading -> Text("Loading audio details…")
                     info == null -> Text("No audio loaded. Play a track to view its format.")
                 }
+                if (upgrading) Text("Checking for a better matching stream. Current audio keeps playing.",
+                    style = MaterialTheme.typography.bodySmall)
                 if (info != null) {
                     Text(info.label, style = MaterialTheme.typography.titleMedium)
                     PipelineValue("Source", info.source)
                     info.reportedQuality?.let { PipelineValue("Provider quality label", it) }
                     info.manifestMimeType?.let { PipelineValue("Manifest", it) }
-                    if (info.reportedAtmos) Text("Provider reports an Atmos mix. Spatial playback on this output is not verified.")
+                    if (info.reportedAtmos) Text("The provider reports a Dolby Atmos mix. Spatial playback on this output is unverified.")
+                }
+                if (onNormalize != null) {
+                    val adjustment = normalization?.adjustmentDb(info?.loudnessDb) ?: 0.0
+                    val description = when {
+                        normalization == null -> "Off · Original track level"
+                        info?.loudnessDb == null -> "No loudness data · Original track level"
+                        adjustment == 0.0 -> "0 dB · Original track level"
+                        else -> "%.1f dB · Turn off for original level".format(java.util.Locale.ROOT, adjustment)
+                    }
+                    SettingsToggle("Volume normalization", description, normalization != null, onChange = onNormalize)
+                }
+                if (preferences != null) {
                     HorizontalDivider()
-                    Text("Source-reported format", style = MaterialTheme.typography.titleSmall)
+                    Text("Streaming preferences", style = MaterialTheme.typography.titleSmall)
+                    preferences()
+                    Text(if (onReload != null) "Changes apply to the next track. Choose Reload track to use them now."
+                        else "Changes apply to the next stream. Downloaded files keep their original format.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                if (info != null) {
+                    HorizontalDivider()
+                    Text(if (info.source == "Downloaded file" && info.reported?.mimeType == "flac") "FLAC file header" else "Source-reported format",
+                        style = MaterialTheme.typography.titleSmall)
                     PipelineFormat(info.reported)
                     HorizontalDivider()
                     Text("Selected track (libVLC)", style = MaterialTheme.typography.titleSmall)
@@ -62,6 +91,10 @@ fun AudioPipelineDialog(
                         Text("Track metadata not available yet.")
                     } else {
                         PipelineFormat(info.measured)
+                        if (info.reported?.channels != null && info.measured.channels != null && info.reported.channels != info.measured.channels) {
+                            Text("Channel counts differ between the source and VLC. The device channel layout is unknown.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                     Text("Track metadata describes the encoded audio, not decoded PCM or the device signal.", style = MaterialTheme.typography.bodySmall)
                 }
@@ -70,7 +103,6 @@ fun AudioPipelineDialog(
                 PipelineValue("Speed", "${speed}×")
                 PipelineValue("Pitch", "$pitch semitones")
                 PipelineValue("Equalizer", if (equalizerEnabled) "Enabled" else "Off")
-                PipelineValue("Volume normalization", if (normalizationEnabled) "Enabled when source loudness is available" else "Off")
                 HorizontalDivider()
                 Text("Output", style = MaterialTheme.typography.titleSmall)
                 PipelineValue("Selected device", outputName)
@@ -78,6 +110,7 @@ fun AudioPipelineDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = { if (onReload != null) TextButton({ onDismiss(); onReload() }) { Text("Reload track") } },
     )
 }
 
@@ -86,7 +119,7 @@ private fun PipelineFormat(audio: PlayedAudio?) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         PipelineValue("Codec", audioCodecLabel(audioCodec(audio?.mimeType)).ifBlank { "Unknown" })
         PipelineValue("Bit depth", audio?.bitDepth?.let { "$it-bit" } ?: "Unknown")
-        PipelineValue("Sample rate", audio?.sampleRateHz?.let { "${(it / 1000.0).toString().removeSuffix(".0")} kHz" } ?: "Unknown")
+        PipelineValue("Sample rate", audio?.sampleRateHz?.let(::formatSampleRate) ?: "Unknown")
         PipelineValue("Bitrate", audio?.bitrateKbps?.let { "$it kbps" } ?: "Unknown")
         PipelineValue("Channels", audio?.channels?.toString() ?: "Unknown")
     }

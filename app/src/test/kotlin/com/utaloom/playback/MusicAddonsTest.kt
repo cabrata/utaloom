@@ -217,8 +217,8 @@ class MusicAddonsTest {
         val stereo = MusicAddons.Stream("https://cdn.example.com/stereo", "Stereo", "Provider", codec = "flac")
         val atmos = stereo.copy(url = "https://cdn.example.com/atmos", codec = "eac3-joc", isDolbyAtmos = true)
         val download = stereo.copy(url = "https://cdn.example.com/download")
-        val keys = listOf(keyConstructor.newInstance(id, true, false), keyConstructor.newInstance(id, false, false),
-            keyConstructor.newInstance(id, false, true))
+        fun request(atmos: Boolean, download: Boolean) = keyConstructor.newInstance(id, atmos, download, StreamQuality.AUTO)
+        val keys = listOf(request(true, false), request(false, false), request(false, true))
         try {
             keys.zip(listOf(atmos, stereo, download)).forEach { (key, value) ->
                 cache[key] = resultConstructor.newInstance(value, Long.MAX_VALUE, listOf(addon))
@@ -255,6 +255,23 @@ class MusicAddonsTest {
         assertNull(MusicAddons.buildStream(addon.copy(downloadsAllowed = false), track, direct, forDownload = true))
         assertNull(stream("""{"url":"https://cdn.example.com/stream","manifest":"dash"}""", forDownload = true))
         assertNotNull(MusicAddons.buildStream(addon, track, direct, forDownload = true))
+    }
+
+    @Test
+    fun upgradesRequireArtistDurationAndSameVersionBeforeFetchingAudio() = runBlocking {
+        val rows = listOf(track.copy(id = "unknown-duration", duration = null), track.copy(id = "unknown-artist", artist = ""),
+            track.copy(id = "different-version", title = "Song (Live)"), track.copy(id = "different-artist", artist = "Someone else"),
+            track.copy(id = "substring-credit", artist = "Artists tribute"),
+            track.copy(id = "too-long", duration = 202.1), track.copy(id = "valid", duration = 201.5))
+        val fetched = mutableListOf<String>()
+        val result = MusicAddons.selectStream(addon, rows, "Song", listOf("Artist"), 200, false, upgrade = true, playingKbps = 128) {
+            fetched += it.id
+            StreamResponse(url = "https://example.org/audio.flac", codec = "flac")
+        }
+        assertEquals(listOf("valid"), fetched)
+        assertNotNull(result)
+        assertFalse(MusicAddons.worthUpgrading(MusicAddons.Stream("https://example.org/audio", "AAC", "Test", codec = "aac", bitrateKbps = 192), 128))
+        assertTrue(MusicAddons.worthUpgrading(MusicAddons.Stream("https://example.org/audio", "AAC", "Test", codec = "aac", bitrateKbps = 256), 128))
     }
 
     @Test

@@ -9,6 +9,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -17,17 +19,219 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import uk.co.caprica.vlcj.factory.MediaPlayerFactory
 import uk.co.caprica.vlcj.player.base.MediaPlayer
+import uk.co.caprica.vlcj.player.base.callback.AudioCallbackAdapter
+import com.sun.jna.Pointer
 import java.io.DataOutputStream
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** Local WAVs exercise the real preload factory; fake engines make cancellation races observable. */
 class NativeTransitionsTest {
+    @Test(timeout = 15_000)
+    fun nativeNormalizationTracksTheCurrentSongAtFullVolume() = withPlayer(native = true) {
+        // Simulate YouTube loudness on silent local PCM. No account, mixer change or audible full-scale test.
+        writeWav(firstFile, 20, amplitude = 0)
+        writeWav(secondFile, 10, amplitude = 0)
+        Stores.settings.update { it.copy(crossfadeSeconds = 3, loudnessLevel = "AGGRESSIVE", equalizerEnabled = false) }
+        Player.setVolume(100)
+        Player.playQueue(songs)
+        val engine = currentEngine()
+        suspend fun checkVolume(expected: Int) {
+            await("VLC volume $expected") { nativeSnapshot(engine)?.single()?.let { it.playing && it.volume == expected } == true }
+            assertEquals(100, Player.state.value.volume)
+            assertSame(engine, currentEngine())
+            assertEquals(first.id, Player.state.value.current?.id)
+        }
+        await("silent track playing with successor ready") { Player.state.value.positionMs > 0 && preparedReady() }
+        val successor = preparedEngine()!!
+        checkVolume(100)
+        @Suppress("UNCHECKED_CAST")
+        val state = field("_state") as MutableStateFlow<PlayerState>
+        state.update { it.copy(audioQuality = audioQualityOf(reported = PlayedAudio(mimeType = "opus"), loudnessDb = 6.0)) }
+        Stores.settings.update { it.copy(normalizeVolume = true) }
+        checkVolume(79) // 60 log10(0.79) ≈ −6.14 dB
+        Stores.settings.update { it.copy(loudnessLevel = "BALANCED") }
+        checkVolume(61)
+        Stores.settings.update { it.copy(normalizeVolume = false) }
+        checkVolume(100)
+        Player.toggleMute()
+        checkVolume(0)
+        Player.toggleMute()
+        checkVolume(100)
+        assertSame("Changing loudness must preserve the prepared song", successor, preparedEngine())
+        Stores.settings.update { it.copy(normalizeVolume = true, loudnessLevel = "AGGRESSIVE") }
+        checkVolume(79)
+        Player.seekTo(7_500)
+        await("silent successor crossfading") {
+            currentEngine() === successor && nativeSnapshot(successor)?.single()?.volume?.let { it in 1..98 } == true
+        }
+        Player.seekTo(500)
+        await("unmeasured successor restored to unity after cancelling fade") {
+            nativeSnapshot(successor)?.single()?.let { it.playing && it.volume == 100 } == true
+        }
+        assertTransitionsCleared()
+        println("PASS: VLC 100, 79 (-6 dB), 61 (-13 dB), 100 (off), 0 (mute), 100 (unmute), 100 after interrupted crossfade")
+    }
+
+    @Test(timeout = 15_000)
+    fun nativeSourceMetadataAppliesOnlyOneAttenuationAndKeepsFullSlider() = withPlayer(native = true) {
+        writeWav(firstFile, 20, amplitude = 0)
+        Stores.settings.update { it.copy(crossfadeSeconds = 0, gaplessPlayback = false, normalizeVolume = true,
+            loudnessLevel = "AGGRESSIVE", equalizerEnabled = false) }
+        Player.setVolume(100)
+        Player.playQueue(listOf(first))
+        await("silent local selected track metadata") { Player.state.value.audioQuality?.measured != null && Player.state.value.positionMs > 0 }
+        val engine = currentEngine()
+        val measured = Player.state.value.audioQuality!!.measured!!
+        @Suppress("UNCHECKED_CAST")
+        val state = field("_state") as MutableStateFlow<PlayerState>
+        suspend fun checkSource(info: AudioQualityInfo, expected: Int) {
+            state.update { it.copy(audioQuality = info) }
+            Player::class.java.getDeclaredMethod("applyVolume").apply { isAccessible = true }.invoke(Player)
+            await("${info.source} native volume $expected") { nativeSnapshot(engine)?.single()?.volume == expected }
+            assertEquals(100, Player.state.value.volume)
+        }
+        val youtube = audioQualityOf(reported = measured, played = measured, loudnessDb = 6.0)!!
+        val addon = audioQualityOf(addonStream = MusicAddons.Stream(firstFile.absolutePath, "Test", "BitChord fixture", codec = "pcm"), played = measured)!!
+        checkSource(youtube, 79) // The old linear slider gain requested 50, then VLC cubed it to roughly -18 dB.
+        checkSource(addon, 100) // No fabricated loudness measurement for an add-on.
+        checkSource(addon.copy(loudnessDb = youtube.loudnessDb), 79) // Same-recording upgrade keeps its normalization reference.
+        Player.toggleMute()
+        await("source comparison muted") { nativeSnapshot(engine)?.single()?.volume == 0 }
+        Player.toggleMute()
+        await("source comparison unmuted") { nativeSnapshot(engine)?.single()?.volume == 79 }
+        checkSource(youtube.copy(loudnessDb = youtubeLoudnessDb(6.0, -9.0)), 100)
+    }
+
+    @Test(timeout = 15_000)
+    fun nativeSoftwareVolumeCurveDoesNotTripleYoutubeAttenuation() = withPlayer(native = true) {
+        // Callback output never reaches speakers, even though this PCM fixture contains a quiet signal.
+        writeWav(firstFile, 20, amplitude = 96)
+        val factory = MediaPlayerFactory("--quiet", "--no-video")
+        val native = factory.mediaPlayers().newMediaPlayer()
+        val samples = LinkedBlockingQueue<Int>()
+        suspend fun <T> backend(task: () -> T): T = suspendCancellableCoroutine { continuation ->
+            native.submit { continuation.resumeWith(runCatching(task)) }
+        }
+        try {
+            backend {
+                native.audio().callback("S16N", 8_000, 1, object : AudioCallbackAdapter() {
+                    override fun play(player: MediaPlayer, buffer: Pointer, count: Int, pts: Long) {
+                        samples.offer(buffer.getShortArray(0, count).maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0)
+                    }
+                }, false)
+                assertTrue(native.media().play(firstFile.absolutePath))
+            }
+            await("callback-only PCM running") { backend { native.status().isPlaying } }
+            for ((volume, expectedPeak) in listOf(100 to 96, 50 to 12,
+                transitionVolume(100, false, LoudnessLevel.AGGRESSIVE.gain(6.0), 1.0) to 47, 0 to 0, 100 to 96)) {
+                backend { native.audio().setVolume(volume) }
+                delay(150)
+                samples.clear()
+                val peak = samples.poll(1, TimeUnit.SECONDS)
+                assertNotNull("No callback PCM at volume $volume", peak)
+                assertEquals("Decoded PCM peak at native volume $volume", expectedPeak.toDouble(), peak!!.toDouble(), 1.0)
+            }
+        } finally { native.release(); factory.release() }
+    }
+
+    @Test(timeout = 15_000)
+    fun nativeUpgradeDecoderSeeksSilentlyBeforeItCanReplaceAnything() = withPlayer(native = true) {
+        writeWav(firstFile, 20, amplitude = 0)
+        val candidate = createAudioEngine(0)
+        try {
+            val played = candidate.prepareUpgrade(MusicAddons.Stream(firstFile.absolutePath, "PCM", "Fixture", codec = "pcm"),
+                10_000, 64, AudioOutputDevice.DEFAULT, 1f, { 3_000 })
+            val details = candidate.onPlaybackThread { "length=${candidate.length}, seekable=${candidate.isSeekable}, time=${candidate.time}, track=${candidate.playedAudio()}" }
+            assertNotNull("Native PCM decoder must confirm length, codec and seek: $details", played)
+            candidate.onPlaybackThread {
+                assertTrue(kotlin.math.abs(candidate.time - 3_000) <= 500)
+                val native = candidate.javaClass.getDeclaredField("player").apply { isAccessible = true }.get(candidate) as MediaPlayer
+                assertEquals(0, native.audio().volume())
+            }
+        } finally { candidate.release() }
+    }
+
+    @Test(timeout = 15_000)
+    fun upgradeSwapKeepsPositionGainQueueAndDoesNotFireRoomHooks() = withPlayer {
+        val outgoing = loadFakeQueue()
+        val successor = prepareFake()
+        outgoing.tick(3_000)
+        Player.setVolume(100)
+        Stores.settings.update { it.copy(normalizeVolume = true, loudnessLevel = "AGGRESSIVE") }
+        @Suppress("UNCHECKED_CAST")
+        val state = field("_state") as MutableStateFlow<PlayerState>
+        state.update { it.copy(audioQuality = audioQualityOf(reported = PlayedAudio(mimeType = "opus"), loudnessDb = 6.0), isUpgrading = true) }
+        val incoming = RecordingEngine().apply { load(firstFile.absolutePath, emptyMap(), false); tick(3_000) }
+        assertTrue(promoteUpgrade(outgoing, incoming))
+        await("upgrade retires original and stale successor") { outgoing.releases.get() == 1 && successor.releases.get() == 1 }
+        assertSame(incoming, currentEngine())
+        assertEquals(first.id, Player.state.value.current?.id)
+        assertEquals(0, Player.state.value.index)
+        assertEquals(3_000L, Player.state.value.positionMs)
+        assertEquals(79, incoming.level)
+        assertFalse(Player.state.value.isUpgrading)
+        assertEquals(6.0, Player.state.value.audioQuality!!.loudnessDb!!, 0.0)
+        assertEquals("Fixture", Player.state.value.addonSource)
+        outgoing.savedListeners.forEach { it.timeChanged(9_900); it.finished(); it.error(); it.playing() }
+        assertSame(incoming, currentEngine())
+        assertEquals(3_000L, Player.state.value.positionMs)
+        Player.pause()
+        assertFalse(incoming.playing)
+        Player.seekTo(1_000)
+        assertEquals(1_000L, Player.state.value.positionMs)
+        assertEquals(79, incoming.level)
+    }
+
+    @Test(timeout = 15_000)
+    fun transportChangesCancelPendingUpgradeWithoutResumingYoutube() {
+        for (action in listOf("seek", "pause", "speed", "pitch", "queue", "stop")) withPlayer {
+            val outgoing = loadFakeQueue()
+            val job = Job()
+            setField("upgradeJob", job)
+            @Suppress("UNCHECKED_CAST")
+            val state = field("_state") as MutableStateFlow<PlayerState>
+            state.update { it.copy(isUpgrading = true) }
+            when (action) {
+                "seek" -> Player.seekTo(2_000)
+                "pause" -> Player.pause()
+                "speed" -> Player.setSpeed(1.25f)
+                "pitch" -> Player.setPitch(2)
+                "queue" -> Player.playQueue(listOf(first), play = false)
+                else -> Player.stop()
+            }
+            assertTrue("$action must cancel the pending resolver/decoder", job.isCancelled)
+            assertFalse(Player.state.value.isUpgrading)
+            assertEquals(0, outgoing.releases.get())
+        }
+    }
+
+    @Test(timeout = 15_000)
+    fun staleOrUnalignedUpgradeNeverMutesYoutube() = withPlayer {
+        val outgoing = loadFakeQueue()
+        Player.setVolume(100)
+        outgoing.tick(3_000)
+        val incoming = RecordingEngine().apply { load(firstFile.absolutePath, emptyMap(), false); setVolume(0); tick(3_000) }
+        try {
+            assertFalse(promoteUpgrade(outgoing, incoming) { false })
+            incoming.tick(7_000)
+            assertFalse(promoteUpgrade(outgoing, incoming))
+            assertSame(outgoing, currentEngine())
+            assertEquals(100, outgoing.level)
+            assertTrue(outgoing.playing)
+            assertEquals(0, outgoing.releases.get())
+            assertNull(Player.state.value.addonSource)
+        } finally { incoming.release() }
+    }
+
     @Test(timeout = 15_000)
     fun nativeCrossfadeActuallyPlaysBothEnginesBeforePauseCleansUp() = withPlayer(native = true) {
         Stores.settings.update { it.copy(crossfadeSeconds = 2) }
@@ -136,6 +340,17 @@ class NativeTransitionsTest {
             assertTransitionsCleared()
             assertEquals("Room bypass must not leave the successor at partial fade gain", VOLUME, incoming.level)
         }
+    }
+
+    @Test(timeout = 15_000)
+    fun changedQualityDiscardsAnAlreadyPreparedStream() = withPlayer {
+        val outgoing = loadFakeQueue()
+        val incoming = prepareFake()
+        Stores.settings.update { it.copy(preferDolbyAtmos = !it.preferDolbyAtmos) }
+        advanceAudio()
+        await("preload with obsolete quality released") { incoming.releases.get() == 1 }
+        assertSame(outgoing, currentEngine())
+        assertEquals(0, incoming.plays.get())
     }
 
     @Test(timeout = 15_000)
@@ -266,6 +481,19 @@ class NativeTransitionsTest {
             return engine
         }
 
+        fun promoteUpgrade(old: RecordingEngine, engine: RecordingEngine, valid: () -> Boolean = { true }): Boolean {
+            val mediaType = Player::class.java.declaredClasses.single { it.simpleName == "ResolvedMedia" }
+            val mediaConstructor = mediaType.declaredConstructors.single { !it.isSynthetic }.apply { isAccessible = true }
+            val stream = MusicAddons.Stream(firstFile.absolutePath, "Fixture", "Test", codec = "pcm")
+            val media = mediaConstructor.newInstance(firstFile.absolutePath, emptyMap<String, String>(), stream, null, null)
+            val preparedType = Player::class.java.declaredClasses.single { it.simpleName == "PreparedTrack" }
+            val constructor = preparedType.declaredConstructors.single { !it.isSynthetic }.apply { isAccessible = true }
+            val next = constructor.newInstance(first, 0, engine, (field("generation") as AtomicLong).get(), media, PlaybackQuality(Stores.settings.value))
+            preparedType.getDeclaredField("positionMs").apply { isAccessible = true }.setLong(next, engine.time)
+            return Player::class.java.declaredMethods.single { it.name == "useUpgrade" }.apply { isAccessible = true }
+                .invoke(Player, next, old, PlayedAudio(mimeType = "pcm", sampleRateHz = 8_000), valid) as Boolean
+        }
+
         fun prepareFake(): RecordingEngine {
             val engine = RecordingEngine()
             engine.load(secondFile.absolutePath, emptyMap(), startPaused = true)
@@ -282,7 +510,7 @@ class NativeTransitionsTest {
             }.toTypedArray())
             val preparedType = Player::class.java.declaredClasses.single { it.simpleName == "PreparedTrack" }
             val constructor = preparedType.declaredConstructors.single { !it.isSynthetic }.apply { isAccessible = true }
-            val prepared = constructor.newInstance(second, 1, engine, (field("generation") as AtomicLong).get(), media)
+            val prepared = constructor.newInstance(second, 1, engine, (field("generation") as AtomicLong).get(), media, PlaybackQuality(Stores.settings.value))
             preparedType.getDeclaredField("ready").apply { isAccessible = true }.setBoolean(prepared, true)
             setField("prepared", prepared)
             return engine
@@ -364,7 +592,7 @@ class NativeTransitionsTest {
         private suspend fun stopPlayer() {
             Player.hooks = null
             Player.remoteControlled = false
-            val jobs = listOf("loadJob", "retryJob", "radioJob", "persistJob", "audioJob", "prepareJob", "transitionJob", "silenceJob")
+            val jobs = listOf("loadJob", "retryJob", "radioJob", "persistJob", "audioJob", "prepareJob", "upgradeJob", "transitionJob", "silenceJob")
                 .mapNotNull { field(it) as? Job }
             Player.stop(fromRemote = true)
             Player.release()
@@ -405,7 +633,7 @@ class NativeTransitionsTest {
             }
         }
 
-        private fun writeWav(file: File, halfPeriod: Int) {
+        private fun writeWav(file: File, halfPeriod: Int, amplitude: Int = 96) {
             val rate = 8_000
             val samples = rate * 10
             DataOutputStream(file.outputStream().buffered()).use { out ->
@@ -415,7 +643,7 @@ class NativeTransitionsTest {
                 int(16); short(1); short(1); int(rate); int(rate * 2); short(2); short(16)
                 out.writeBytes("data"); int(samples * 2)
                 // Quiet distinct PCM tones, no microphone, network, ffmpeg or external fixtures.
-                repeat(samples) { short(if ((it / halfPeriod) % 2 == 0) 96 else -96) }
+                repeat(samples) { short(if ((it / halfPeriod) % 2 == 0) amplitude else -amplitude) }
             }
         }
     }

@@ -15,7 +15,7 @@ class OfflinePolicyTest {
 
     @Test
     fun downloadQualityHasItsOwnValidatedHighDefault() {
-        listOf("AUTO", "HIGH", "LOW").forEach { assertEquals(it, normalizedDownloadQuality(it)) }
+        listOf("AUTO", "HIGH", "LOW", "HI_RES").forEach { assertEquals(it, normalizedDownloadQuality(it)) }
         listOf("", "high", "UNKNOWN", " HIGH").forEach { assertEquals("HIGH", normalizedDownloadQuality(it)) }
     }
 
@@ -40,6 +40,8 @@ class OfflinePolicyTest {
             val downloads = root.resolve("downloads").apply { mkdir() }
             val valid = downloads.resolve("abcdefghijk.m4a").apply { writeText("music") }
             assertEquals(valid, managedDownloadFile(downloads, "abcdefghijk", valid.absolutePath))
+            val flac = downloads.resolve("abcdefghijk.flac")
+            assertEquals(flac, managedDownloadFile(downloads, "abcdefghijk", flac.absolutePath))
             listOf(root.resolve("abcdefghijk.m4a"), downloads.resolve("other.m4a"), downloads.resolve("abcdefghijk.part")).forEach {
                 assertNull(managedDownloadFile(downloads, "abcdefghijk", it.absolutePath))
             }

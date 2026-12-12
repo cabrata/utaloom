@@ -2,6 +2,8 @@ package com.utaloom.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.HorizontalScrollbar
@@ -75,6 +77,7 @@ import androidx.compose.material.icons.filled.Explicit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
@@ -124,6 +127,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -207,13 +211,24 @@ private fun Modifier.dragToScroll(state: ScrollableState, orientation: Orientati
     }
 }
 
+internal val scrollBarReserve: Dp
+    @Composable get() = if (isUtaloomGlass) 8.dp else 12.dp
+
 @Composable
-private fun scrollBarStyle() = defaultScrollbarStyle().copy(
-    thickness = 8.dp,
-    minimalHeight = 32.dp,
-    unhoverColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-    hoverColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-)
+private fun scrollBarStyle(active: Boolean, horizontal: Boolean = false): androidx.compose.foundation.ScrollbarStyle {
+    val glass = isUtaloomGlass
+    // Fade the carousel thumb between interactions without changing its drag target or list height.
+    val opacity = if (glass) animateFloatAsState(
+        when { active -> 0.38f; horizontal -> 0f; else -> 0.14f },
+        tween(if (active) 90 else 240),
+    ).value else 0.4f
+    return defaultScrollbarStyle().copy(
+        thickness = if (glass) 4.dp else 8.dp,
+        minimalHeight = 32.dp,
+        unhoverColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = opacity),
+        hoverColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (glass) 0.54f else 0.7f),
+    )
+}
 
 /** A vertical list with mouse/touch dragging and a right-side scrollbar sharing the same state. */
 @Composable
@@ -228,13 +243,13 @@ fun VScrollColumn(
 ) {
     Box(modifier) {
         LazyColumn(
-            Modifier.fillMaxWidth().padding(end = 12.dp).then(contentModifier).dragToScroll(state, Orientation.Vertical),
+            Modifier.fillMaxWidth().padding(end = scrollBarReserve).then(contentModifier).dragToScroll(state, Orientation.Vertical),
             state = state, contentPadding = contentPadding,
             verticalArrangement = verticalArrangement, horizontalAlignment = horizontalAlignment, content = content,
         )
         if (state.canScrollBackward || state.canScrollForward) Box(Modifier.fillMaxSize()) {
             VerticalScrollbar(rememberScrollbarAdapter(state),
-                Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(horizontal = 2.dp), style = scrollBarStyle())
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(horizontal = 2.dp), style = scrollBarStyle(state.isScrollInProgress))
         }
     }
 }
@@ -248,11 +263,11 @@ fun VScrollBox(
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(modifier, propagateMinConstraints = true) {
-        Box(Modifier.fillMaxWidth().padding(end = 12.dp).dragToScroll(state, Orientation.Vertical).verticalScroll(state),
+        Box(Modifier.fillMaxWidth().padding(end = scrollBarReserve).dragToScroll(state, Orientation.Vertical).verticalScroll(state),
             contentAlignment = contentAlignment, content = content)
         if (state.canScrollBackward || state.canScrollForward) Box(Modifier.fillMaxSize()) {
             VerticalScrollbar(rememberScrollbarAdapter(state),
-                Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(horizontal = 2.dp), style = scrollBarStyle())
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(horizontal = 2.dp), style = scrollBarStyle(state.isScrollInProgress))
         }
     }
 }
@@ -265,15 +280,33 @@ fun hiRes(url: String?, size: Int = 544): String? = url
 @Composable
 fun Thumb(url: String?, size: Dp, shape: Shape = RoundedCornerShape(8.dp), modifier: Modifier = Modifier) {
     var loaded by remember(url) { mutableStateOf(false) }
-    Box(modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+    val fill = if (isUtaloomGlass) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceContainerHigh
+    Box(modifier.size(size).clip(shape).background(fill), contentAlignment = Alignment.Center) {
         if (!loaded) Icon(Icons.Default.MusicNote, null, Modifier.size(minOf(size / 3, 48.dp)), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (url != null) AsyncImage(hiRes(url, if (size > 80.dp) 544 else 120), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+        val pixels = size.value * androidx.compose.ui.platform.LocalDensity.current.density
+        val resolution = when {
+            pixels > 544f -> 1080
+            pixels > 120f -> 544
+            else -> 120
+        }
+        if (url != null) AsyncImage(hiRes(url, resolution), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
             onSuccess = { loaded = true }, onError = { loaded = false })
     }
 }
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
+    if (isUtaloomGlass) {
+        BoxWithConstraints(modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = glassGutter(maxWidth)).padding(top = 12.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(text, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).semantics { heading() })
+                action?.invoke()
+            }
+        }
+        return
+    }
     Row(modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         action?.invoke()
@@ -281,13 +314,23 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, action: (@Composab
 }
 
 @Composable
-fun Loading(modifier: Modifier = Modifier.fillMaxSize()) = Box(modifier, contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+fun Loading(modifier: Modifier = Modifier.fillMaxSize()) = Box(modifier, contentAlignment = Alignment.Center) {
+    if (isUtaloomGlass) {
+        CircularProgressIndicator(Modifier.size(28.dp).semantics { contentDescription = "Loading" }, strokeWidth = 3.dp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else CircularProgressIndicator()
+}
 
 @Composable
 fun ErrorBox(message: String, retry: (() -> Unit)? = null) = VScrollBox(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(message, color = MaterialTheme.colorScheme.error)
-        if (retry != null) TextButton(retry) { Text("Retry") }
+        if (isUtaloomGlass) {
+            Text(message, Modifier.widthIn(max = 440.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (retry != null) GlassCatalogAction("Retry", retry)
+        } else {
+            Text(message, color = MaterialTheme.colorScheme.error)
+            if (retry != null) TextButton(retry) { Text("Retry") }
+        }
     }
 }
 
@@ -295,7 +338,8 @@ fun ErrorBox(message: String, retry: (() -> Unit)? = null) = VScrollBox(Modifier
 fun EmptyBox(message: String, icon: ImageVector = Icons.Default.MusicNote) = VScrollBox(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(icon, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(message, if (isUtaloomGlass) Modifier.widthIn(max = 440.dp) else Modifier,
+            textAlign = if (isUtaloomGlass) TextAlign.Center else TextAlign.Unspecified, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -340,21 +384,37 @@ fun SongRow(
     playing: Boolean = false,
     extraMenu: (@Composable (close: () -> Unit) -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    thumbnailSize: Dp? = null,
 ) {
     var menu by remember(song.id) { mutableStateOf(false) }
     val library by Stores.library.state.collectAsState()
     val isLiked = library.liked.any { it.id == song.id }
     val interaction = rememberControlInteraction()
-    val shape = RoundedCornerShape(6.dp)
+    val glass = isUtaloomGlass
+    val shape = if (glass) GlassButtonShape else RoundedCornerShape(6.dp)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val compact = maxWidth < 480.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val artSize = thumbnailSize ?: (maxWidth * 0.052f).coerceIn(if (glass) 48.dp else 44.dp, if (glass) 56.dp else 64.dp)
+        val artShape = RoundedCornerShape(if (glass) 9.dp else 5.dp)
+        val inset = if (glass) glassGutter(maxWidth) - 8.dp else 8.dp
+        val gap = if (glass) 12.dp else 10.dp
+        val colors = MaterialTheme.colorScheme
+        if (glass) {
+            val leading = when { showThumb -> artSize + gap; index != null -> 24.dp + gap; else -> 0.dp }
+            HorizontalDivider(Modifier.align(Alignment.BottomCenter).padding(start = inset + 8.dp + leading, end = inset + 8.dp),
+                thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.72f))
+        }
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 56.dp).clip(shape)
-                .background(if (playing) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            Modifier.fillMaxWidth().padding(horizontal = inset).heightIn(min = 56.dp).clip(shape)
+                .background(when {
+                    !playing -> Color.Transparent
+                    glass -> colors.onSurface.copy(alpha = 0.065f)
+                    else -> colors.secondaryContainer
+                })
                 .desktopControl(interaction, shape)
                 .semantics { if (playing) stateDescription = "Now playing" }
                 .combinedClickable(interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current,
-                    role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Play ${song.title}", onClick = onClick, onDoubleClick = onClick,
+                    role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Play ${song.title}", onClick = onClick,
                     onLongClickLabel = "Song actions", onLongClick = { menu = true })
                 .pointerInput(song.id) {
                     awaitPointerEventScope {
@@ -366,30 +426,35 @@ fun SongRow(
                             }
                         }
                     }
-                }.padding(start = 4.dp, top = 6.dp, bottom = 6.dp),
+                }.padding(start = if (glass) 8.dp else 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
             if (index != null && !showThumb) Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
                 if (playing) Icon(Icons.AutoMirrored.Filled.VolumeUp, "Now playing", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                 else Text("$index", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             if (showThumb) Box {
-                Thumb(song.thumbnail, 44.dp, RoundedCornerShape(4.dp))
-                if (playing) Box(Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+                Thumb(song.thumbnail, artSize, artShape)
+                if (playing) Box(Modifier.size(artSize).clip(artShape).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Filled.VolumeUp, "Now playing", tint = Color.White)
                 }
             }
             Column(Modifier.weight(1f)) {
-                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (playing) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface)
+                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (glass && compact) FontWeight.Bold else FontWeight.SemiBold,
+                    style = when {
+                        glass && compact -> MaterialTheme.typography.bodyMedium
+                        glass || artSize >= 58.dp -> MaterialTheme.typography.titleMedium
+                        else -> MaterialTheme.typography.bodyLarge
+                    },
+                    color = if (playing && !glass) colors.onSecondaryContainer else colors.onSurface)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isLiked) Icon(Icons.Default.Favorite, "Liked", Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
                     if (song.explicit) Icon(Icons.Default.Explicit, "Explicit", Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (Downloads.isDownloaded(song.id)) Icon(Icons.Default.DownloadDone, "Downloaded", Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
                     Text(songRowSubtitle(song), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        style = if (artSize >= 58.dp || (glass && !compact)) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 }
                 if (compact && trailing != null) FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp)) { trailing() }
             }
@@ -397,7 +462,8 @@ fun SongRow(
             Box {
                 val menuInteraction = rememberControlInteraction()
                 IconButton({ menu = true }, Modifier.size(44.dp).desktopControl(menuInteraction, CircleShape), interactionSource = menuInteraction) {
-                    Icon(Icons.Default.MoreVert, "More actions for ${song.title}")
+                    Icon(if (glass) Icons.Default.MoreHoriz else Icons.Default.MoreVert, "More actions for ${song.title}",
+                        tint = if (glass) colors.onSurfaceVariant else androidx.compose.material3.LocalContentColor.current)
                 }
                 SongMenu(song, menu, { menu = false }, extraMenu)
             }
@@ -434,7 +500,8 @@ fun SongMenu(song: Song, expanded: Boolean, onDismiss: () -> Unit, extra: (@Comp
 
 @Composable
 fun MenuItem(text: String, icon: ImageVector, onClick: () -> Unit) =
-    DropdownMenuItem(text = { Text(text) }, onClick = onClick, leadingIcon = { Icon(icon, null) })
+    DropdownMenuItem(text = { Text(text) }, onClick = onClick, leadingIcon = { Icon(icon, null) },
+        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
 
 @Composable
 fun AddToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit) {
@@ -444,7 +511,32 @@ fun AddToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("Add to playlist") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (isUtaloomGlass) {
+                val settings by Stores.settings.state.collectAsState()
+                VScrollColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    item {
+                        OutlinedTextField(name, { name = it }, label = { Text("New playlist") }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), shape = GlassButtonShape)
+                    }
+                    items(lib.playlists, key = { it.id }) { playlist ->
+                        val interaction = rememberControlInteraction()
+                        Surface(
+                            onClick = { Library.addToPlaylist(playlist.id, songs); onDismiss() },
+                            modifier = Modifier.fillMaxWidth().desktopControl(interaction),
+                            shape = GlassButtonShape, color = Color.Transparent, interactionSource = interaction,
+                        ) {
+                            Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                AndroidPlaylistArtwork(playlist.songs, 44.dp, settings.hideExplicit)
+                                Text(playlist.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text("${playlist.songs.size}", style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 lib.playlists.forEach { p ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).combinedClickableCompat { Library.addToPlaylist(p.id, songs); onDismiss() }.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -472,7 +564,8 @@ fun ItemCard(item: YTItem, width: Dp = 168.dp, onClick: () -> Unit = { openItem(
     var menu by remember(item.id) { mutableStateOf(false) }
     val round = item is ArtistItem
     val interaction = rememberControlInteraction()
-    val shape = RoundedCornerShape(6.dp)
+    val glass = isUtaloomGlass
+    val shape = if (glass) glassShape(18.dp) else RoundedCornerShape(6.dp)
     val play: (() -> Unit)? = when (item) {
         is SongItem -> ({ Player.playRadio(item.toSong()) })
         is EpisodeItem -> ({ openItem(item) })
@@ -500,21 +593,42 @@ fun ItemCard(item: YTItem, width: Dp = 168.dp, onClick: () -> Unit = { openItem(
         horizontalAlignment = Alignment.Start,
     ) {
         Box {
-            val artShape = if (round) CircleShape else RoundedCornerShape(5.dp)
+            val artShape = when {
+                round -> CircleShape
+                glass -> RoundedCornerShape((width * 0.085f).coerceIn(12.dp, 18.dp))
+                else -> RoundedCornerShape(7.dp)
+            }
             Thumb(item.thumbnail, (width - 16.dp).coerceAtLeast(0.dp), artShape)
-            if (showPlayOverlay && play != null && width >= 100.dp) {
+            if (showPlayOverlay && play != null && width >= (if (glass) 80.dp else 100.dp)) {
                 val playInteraction = rememberControlInteraction()
-                FilledIconButton(play, Modifier.align(Alignment.BottomEnd).padding(4.dp).size(44.dp).desktopControl(playInteraction, CircleShape),
-                    shape = CircleShape, interactionSource = playInteraction,
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Black.copy(alpha = 0.7f), contentColor = Color.White)) {
-                    Icon(Icons.Default.PlayArrow, "Play ${item.title}")
+                if (glass) {
+                    // An unobtrusive mark on a small sleeve still has the full 44 dp click target.
+                    IconButton(play, Modifier.align(Alignment.BottomEnd).padding(if (width < 150.dp) 0.dp else 4.dp)
+                        .size(44.dp).desktopControl(playInteraction, CircleShape), interactionSource = playInteraction) {
+                        val diameter = if (width < 150.dp) 30.dp else 38.dp
+                        Box(Modifier.size(diameter).background(Color.Black.copy(alpha = 0.64f), CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.PlayArrow, "Play ${item.title}", Modifier.size(diameter * 0.64f), tint = Color.White)
+                        }
+                    }
+                } else {
+                    FilledIconButton(play, Modifier.align(Alignment.BottomEnd).padding(4.dp).size(44.dp).desktopControl(playInteraction, CircleShape),
+                        shape = CircleShape, interactionSource = playInteraction,
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Black.copy(alpha = 0.7f), contentColor = Color.White)) {
+                        Icon(Icons.Default.PlayArrow, "Play ${item.title}")
+                    }
                 }
             }
             ItemMenu(item, menu) { menu = false }
         }
         Spacer(Modifier.height(6.dp))
-        Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
-        Text(item.gridSubtitle(), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
+            style = when {
+                glass && width < 160.dp -> MaterialTheme.typography.bodyMedium
+                width >= 192.dp -> MaterialTheme.typography.titleMedium
+                else -> MaterialTheme.typography.bodyLarge
+            })
+        Text(item.gridSubtitle(), maxLines = if (glass) 1 else 2, overflow = TextOverflow.Ellipsis,
+            style = if (width >= 192.dp) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -551,6 +665,11 @@ fun ItemMenu(item: YTItem, expanded: Boolean, onDismiss: () -> Unit) {
     }
 }
 
+internal fun artworkColumns(width: Dp, fontScale: Float): Int {
+    val target = (150.dp + width * 0.045f).coerceAtMost(284.dp) * fontScale.coerceIn(1f, 1.4f)
+    return (width / target + 0.5f).toInt().coerceAtLeast(3)
+}
+
 fun LazyListScope.carousel(title: String, items: List<YTItem>, onMore: (() -> Unit)? = null) {
     if (items.isEmpty()) return
     item {
@@ -559,18 +678,16 @@ fun LazyListScope.carousel(title: String, items: List<YTItem>, onMore: (() -> Un
     val songsOnly = items.all { it is SongItem }
     item {
         if (songsOnly && items.size > 4) {
-            // Quick-picks style: songs laid out in columns of 4 rows.
-            val songs = items.filterIsInstance<SongItem>().map { it.toSong() }
-            HScrollRow(androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp)) {
-                items(songs.chunked(4)) { col ->
-                    Column(Modifier.width(380.dp)) {
-                        col.forEach { s -> SongRow(s, { Player.playRadio(s) }) }
-                    }
-                }
-            }
+            QuickPicks(items.filterIsInstance<SongItem>().map { it.toSong() })
         } else {
-            HScrollRow(androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp)) {
-                items(items, key = { it.id }) { ItemCard(it) }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val edge = if (isUtaloomGlass) glassGutter(maxWidth) - 8.dp else 8.dp
+                val available = maxWidth - edge * 2
+                val count = artworkColumns(available, androidx.compose.ui.platform.LocalDensity.current.fontScale)
+                val tile = if (available < 480.dp) available / 2.2f else available / count
+                HScrollRow(PaddingValues(horizontal = edge)) {
+                    items(items) { ItemCard(it, width = tile) }
+                }
             }
         }
     }
@@ -593,14 +710,19 @@ fun HScrollRow(
     BoxWithConstraints(Modifier.fillMaxWidth().hoverable(hover)) {
         val page = constraints.maxWidth * 0.8f
         LazyRow(
-            Modifier.fillMaxWidth().padding(bottom = 10.dp).dragToScroll(state, Orientation.Horizontal),
+            Modifier.fillMaxWidth().padding(bottom = if (isUtaloomGlass) 6.dp else 10.dp).dragToScroll(state, Orientation.Horizontal),
             state, contentPadding, horizontalArrangement = arrangement, content = content,
         )
-        HorizontalScrollbar(rememberScrollbarAdapter(state), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp), style = scrollBarStyle())
+        if (state.canScrollBackward || state.canScrollForward) HorizontalScrollbar(rememberScrollbarAdapter(state),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp),
+            style = scrollBarStyle(hovered || state.isScrollInProgress, horizontal = true))
         @Composable
         fun Arrow(show: Boolean, icon: ImageVector, label: String, align: Alignment, dir: Float) =
             AnimatedVisibility(show, Modifier.align(align).padding(horizontal = 4.dp, vertical = 0.dp), enter = fadeIn(), exit = fadeOut()) {
-                FilledTonalIconButton({ scope.launch { state.animateScrollBy(dir * page) } }) { Icon(icon, label) }
+                val interaction = rememberControlInteraction()
+                val control = if (isUtaloomGlass) Modifier.size(44.dp).desktopControl(interaction, CircleShape) else Modifier
+                FilledTonalIconButton({ scope.launch { state.animateScrollBy(dir * page) } },
+                    modifier = control, interactionSource = interaction) { Icon(icon, label) }
             }
         Arrow(hovered && state.canScrollBackward, Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Scroll left", Alignment.CenterStart, -1f)
         Arrow(hovered && state.canScrollForward, Icons.AutoMirrored.Filled.KeyboardArrowRight, "Scroll right", Alignment.CenterEnd, 1f)

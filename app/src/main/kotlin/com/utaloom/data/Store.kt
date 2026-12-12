@@ -71,12 +71,13 @@ data class Settings(
     val dynamicColor: Boolean = true,
     val playerBackgroundStyle: String = "blur", // theme | gradient | blur | canvas
     val showLyricsPreview: Boolean = true,
-    val audioQuality: String = "AUTO", // AUTO | LOSSLESS (add-ons, with fallback) | HIGH | LOW
+    val audioQuality: String = "AUTO", // StreamQuality, independent of download quality
     val downloadQuality: String = "HIGH",
     val offlineMode: Boolean = false,
     val autoDownloadOnLike: Boolean = false,
     val volume: Int = 80,
     val normalizeVolume: Boolean = true,
+    val loudnessLevel: String = "AGGRESSIVE", // least attenuation
     val smartShuffle: Boolean = false,
     val autoRadio: Boolean = true,
     val autoSkipOnError: Boolean = true,

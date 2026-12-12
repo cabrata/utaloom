@@ -53,6 +53,7 @@ interface AudioEngine {
     /** Returns false if the backend rejects the media. Headers are unmodified HTTP headers. */
     fun load(url: String, headers: Map<String, String>, startPaused: Boolean): Boolean
     val time: Long
+    val length: Long get() = -1L
     val isSeekable: Boolean
     fun release()
 }

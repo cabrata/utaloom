@@ -5,20 +5,24 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.utaloom.data.Library
@@ -103,8 +107,11 @@ private fun visibleSongs(songs: List<Song>, query: String, sort: String, hideExp
 private fun LibrarySelect(value: String, options: List<String>, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        val interaction = rememberControlInteraction()
-        OutlinedButton({ open = true }, Modifier.desktopControl(interaction), interactionSource = interaction) { Text(value); Icon(Icons.Default.ArrowDropDown, null) }
+        if (isUtaloomGlass) GlassCatalogAction(value, { open = true }, dropdown = true)
+        else {
+            val interaction = rememberControlInteraction()
+            OutlinedButton({ open = true }, Modifier.desktopControl(interaction), interactionSource = interaction) { Text(value); Icon(Icons.Default.ArrowDropDown, null) }
+        }
         DropdownMenu(open, { open = false }) {
             options.forEach { option -> DropdownMenuItem({ Text(option) }, { onSelect(option); open = false }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) }
         }
@@ -113,17 +120,21 @@ private fun LibrarySelect(value: String, options: List<String>, onSelect: (Strin
 
 @Composable
 private fun LibrarySearch(query: String, onQuery: (String) -> Unit, sort: String, onSort: (String) -> Unit, options: List<String> = listOf("Original order", "Title", "Artist", "Duration")) {
+    val glass = isUtaloomGlass
     @Composable
     fun SearchField(modifier: Modifier) {
+        if (glass) return GlassSearchField(query, onQuery, "Search this collection", modifier)
         OutlinedTextField(query, onQuery, modifier, label = { Text("Search this collection") }, singleLine = true,
-            shape = if (isUtaloomGlass) GlassButtonShape else MaterialTheme.shapes.extraSmall,
+            shape = MaterialTheme.shapes.extraSmall,
             leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (query.isNotEmpty()) IconButton({ onQuery("") }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Icon(Icons.Default.Close, "Clear search") } })
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
-        if (maxWidth < 552.dp) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        val edge = if (glass) glassGutter(maxWidth) else 24.dp
+        val fieldRow = Modifier.fillMaxWidth().padding(horizontal = edge)
+        if (maxWidth - edge * 2 < 552.dp) Column(fieldRow, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SearchField(Modifier.fillMaxWidth())
             LibrarySelect(sort, options, onSort)
-        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        } else Row(fieldRow, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SearchField(Modifier.weight(1f))
             LibrarySelect(sort, options, onSort)
         }
@@ -131,7 +142,44 @@ private fun LibrarySearch(query: String, onQuery: (String) -> Unit, sort: String
 }
 
 @Composable
-private fun SongsHeader(title: String, songs: List<Song>) {
+private fun GlassLibraryMessage(icon: ImageVector, message: String, action: (@Composable () -> Unit)? = null) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 36.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(icon, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(message, Modifier.widthIn(max = 380.dp), textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+        action?.invoke()
+    }
+}
+
+@Composable
+private fun SongsHeader(title: String, songs: List<Song>, showControls: Boolean, artwork: (@Composable () -> Unit)? = null) {
+    if (isUtaloomGlass) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val edge = glassGutter(maxWidth)
+            Column(Modifier.padding(horizontal = edge, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    artwork?.invoke()
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(title, style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
+                        if (showControls) Text(collectionSummary(songs),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (showControls) {
+                    Spacer(Modifier.height(4.dp))
+                    GlassCatalogTransport(songs.isNotEmpty(),
+                        onPlay = { Player.playQueue(songs, title = title) },
+                        onShuffle = { Player.playQueue(songs, songs.indices.random(), title, shuffle = true) },
+                    ) {
+                        GlassCatalogIcon(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue", { Player.addToQueue(songs) }, songs.isNotEmpty())
+                        GlassCatalogIcon(Icons.Default.Download, "Download visible songs", { Downloads.download(songs) }, songs.isNotEmpty())
+                    }
+                }
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
         Text("${songs.size} songs • ${formatTime(songs.sumOf { (it.duration ?: 0) * 1000L })}", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -177,7 +225,6 @@ fun LibraryScreen() {
     var message by remember { mutableStateOf<String?>(null) }
     var linkImport by remember { mutableStateOf(false) }
     var fileImport by remember { mutableStateOf(false) }
-    val importing by PlaylistImports.progress.collectAsState()
     val scope = rememberCoroutineScope()
     fun importJson() {
         fileBusy = true
@@ -189,21 +236,17 @@ fun LibraryScreen() {
         }
     }
     @Composable
-    fun LibraryActions() {
+    fun LibraryActions(compact: Boolean = false) {
         if (glass) {
             if (filter == "Playlists" || filter == "Local playlists" || filter == "Saved playlists") {
-                val createInteraction = rememberControlInteraction()
-                Button({ create = true }, Modifier.desktopControl(createInteraction), shape = GlassButtonShape, interactionSource = createInteraction) {
-                    Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("New playlist")
-                }
+                if (compact) GlassCatalogIcon(Icons.Default.Add, "New playlist", { create = true })
+                else GlassCatalogAction("New playlist", { create = true }, icon = Icons.Default.Add)
             }
             var open by remember { mutableStateOf(false) }
-            val importInteraction = rememberControlInteraction()
             Box {
-                OutlinedButton({ open = true }, Modifier.desktopControl(importInteraction, enabled = !fileBusy), enabled = !fileBusy,
-                    shape = GlassButtonShape, interactionSource = importInteraction) {
-                    Text(if (fileBusy) "Importing…" else "Import playlist"); Icon(Icons.Default.ArrowDropDown, null)
-                }
+                val label = if (fileBusy) "Importing…" else "Import playlist"
+                if (compact) GlassCatalogIcon(Icons.Default.FileUpload, label, { open = true }, enabled = !fileBusy)
+                else GlassCatalogAction(label, { open = true }, icon = Icons.Default.FileUpload, enabled = !fileBusy, dropdown = true)
                 DropdownMenu(open, { open = false }) {
                     DropdownMenuItem({ Text("Utaloom JSON") }, { open = false; importJson() }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
                     DropdownMenuItem({ Text("Spotify CSV / M3U") }, { open = false; fileImport = true }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
@@ -237,8 +280,21 @@ fun LibraryScreen() {
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        // Shell owns the page title. Keep account and import controls compact above Android's folder list.
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = if (glass) 16.dp else 24.dp, vertical = 8.dp),
+        // Switch collection sources without crowding the artwork or losing the import menu on narrow windows.
+        if (glass) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val edge = glassGutter(maxWidth)
+                val compact = maxWidth < 640.dp * LocalDensity.current.fontScale
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = edge, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    GlassCatalogAction("On this device", { account = false }, selected = !account)
+                    GlassCatalogAction("YouTube account", { account = true }, selected = account)
+                    if (!account) LibraryActions(compact)
+                }
+            }
+            return
+        }
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val localInteraction = rememberControlInteraction()
             FilterChip(!account, { account = false }, { Text("On this device") }, modifier = Modifier.desktopControl(localInteraction), interactionSource = localInteraction)
@@ -253,7 +309,8 @@ fun LibraryScreen() {
         if (filter == "All") {
             item { AndroidLibraryLinks(::openCollection) }
             item {
-                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (glass) GlassLibraryShortcuts()
+                else FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton({ Nav.go(Screen.SongList("Liked songs", "liked")) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Liked songs") }
                     TextButton({ Nav.go(Screen.SongList("Most played", "top")) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Most played") }
                     TextButton({ Nav.go(Screen.Statistics) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Statistics") }
@@ -289,8 +346,14 @@ fun LibraryScreen() {
                     Surface(onClick = { Nav.go(Screen.LocalPlaylist(p.id)) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).desktopControl(interaction),
                         shape = RoundedCornerShape(10.dp), color = Color.Transparent, interactionSource = interaction) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Thumb(p.songs.firstOrNull { !settings.hideExplicit || !it.explicit }?.thumbnail, 56.dp)
-                            Column(Modifier.weight(1f)) { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${p.songs.size} songs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            if (glass) AndroidPlaylistArtwork(p.songs, 56.dp, settings.hideExplicit)
+                            else Thumb(p.songs.firstOrNull { !settings.hideExplicit || !it.explicit }?.thumbnail, 56.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = if (glass) MaterialTheme.typography.titleMedium else LocalTextStyle.current)
+                                Text(if (glass) collectionSummary(p.songs) else "${p.songs.size} songs", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             Icon(Icons.Default.ChevronRight, null)
                         }
                     }
@@ -324,7 +387,7 @@ private fun SavedLibraryRow(kind: String, ref: SavedRef) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).desktopControl(interaction), shape = RoundedCornerShape(10.dp),
         color = Color.Transparent, interactionSource = interaction) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Thumb(ref.thumbnail, 56.dp)
+            Thumb(ref.thumbnail, 56.dp, if (isUtaloomGlass && kind == "artist") CircleShape else RoundedCornerShape(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(ref.title, style = if (isUtaloomGlass) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 ref.subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -340,6 +403,7 @@ private fun SavedLibraryRow(kind: String, ref: SavedRef) {
 @Composable
 private fun AccountLibrary(modifier: Modifier, header: @Composable () -> Unit) {
     val settings by Stores.settings.state.collectAsState()
+    val glass = isUtaloomGlass
     var tab by remember { mutableStateOf("Playlists") }
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf("Original order") }
@@ -367,18 +431,37 @@ private fun AccountLibrary(modifier: Modifier, header: @Composable () -> Unit) {
     VScrollColumn(modifier, contentPadding = PaddingValues(bottom = 32.dp)) {
         item { header() }
         if (settings.offlineMode) {
-            item { Text("Account collections need a connection. Your local playlists and downloaded songs remain available.", Modifier.padding(24.dp)) }
-            item { TextButton({ Nav.go(Screen.SongList("Downloads", "downloads")) }, Modifier.padding(horizontal = 24.dp).pointerHoverIcon(PointerIcon.Hand)) { Text("Open downloads") } }
+            item {
+                val message = "Account collections need a connection. Your local playlists and downloaded songs remain available."
+                val open = { Nav.go(Screen.SongList("Downloads", "downloads")) }
+                if (glass) GlassLibraryMessage(Icons.Default.WifiOff, message) {
+                    GlassCatalogAction("Open downloads", open, icon = Icons.Default.Download)
+                } else Column {
+                    Text(message, Modifier.padding(24.dp))
+                    TextButton(open, Modifier.padding(horizontal = 24.dp).pointerHoverIcon(PointerIcon.Hand)) { Text("Open downloads") }
+                }
+            }
             return@VScrollColumn
         }
         if (settings.cookie == null) {
-            item { Text("Sign in from Settings to access your YouTube Music library.", Modifier.padding(24.dp)) }
-            item { TextButton({ Nav.go(Screen.Settings) }, Modifier.padding(horizontal = 24.dp)) { Text("Open Settings") } }
+            item {
+                val message = "Sign in from Settings to access your YouTube Music library."
+                val open = { Nav.go(Screen.Settings) }
+                if (glass) GlassLibraryMessage(Icons.Default.AccountCircle, message) {
+                    GlassCatalogAction("Open Settings", open, icon = Icons.Default.Settings)
+                } else Column {
+                    Text(message, Modifier.padding(24.dp))
+                    TextButton(open, Modifier.padding(horizontal = 24.dp)) { Text("Open Settings") }
+                }
+            }
             return@VScrollColumn
         }
         item {
             FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("Playlists", "Songs", "Albums", "Artists").forEach { name -> FilterChip(tab == name, { tab = name }, { Text(name) }) }
+                listOf("Playlists", "Songs", "Albums", "Artists").forEach { name ->
+                    if (glass) GlassCatalogAction(name, { tab = name }, selected = tab == name)
+                    else FilterChip(tab == name, { tab = name }, { Text(name) })
+                }
                 IconButton({ refresh++ }, enabled = !busy) { Icon(Icons.Default.Refresh, "Refresh account library") }
             }
         }
@@ -422,8 +505,22 @@ fun SongListScreen(title: String, kind: String) {
         else -> emptyList()
     }
     val shown = visibleSongs(source, query, sort, settings.hideExplicit)
+    val glass = isUtaloomGlass
     VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-        item { SongsHeader(title, shown) }
+        item { SongsHeader(title, shown, showControls = source.isNotEmpty()) }
+        if (glass && source.isEmpty()) {
+            item {
+                val (icon, message) = when (kind) {
+                    "downloads" -> Icons.Default.Download to "Download songs to listen offline. They’ll appear here."
+                    "liked" -> Icons.Default.FavoriteBorder to "Tap the heart on a song to save it here."
+                    "history" -> Icons.Default.History to "Songs you play will appear here."
+                    "top" -> Icons.Default.Equalizer to "Your most played songs will appear here."
+                    else -> Icons.Default.MusicNote to "Like a song, add it to a playlist or download it to save it here."
+                }
+                GlassLibraryMessage(icon, message)
+            }
+            return@VScrollColumn
+        }
         if (kind == "history") item { TextButton({ clear = true }, Modifier.padding(horizontal = 24.dp), enabled = lib.history.isNotEmpty()) { Text("Clear listening history") } }
         item { LibrarySearch(query, { query = it }, sort, { sort = it }) }
         if (shown.isEmpty()) item { Text(if (query.isBlank()) "No songs here yet." else "No songs match your search.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -454,54 +551,83 @@ fun LocalPlaylistScreen(id: String) {
     val scope = rememberCoroutineScope()
     if (playlist == null) return EmptyBox("This local playlist no longer exists.")
     val shown = visibleSongs(playlist.songs, query, sort, settings.hideExplicit)
+    val glass = isUtaloomGlass
+    fun exportJson() {
+        fileBusy = true
+        scope.launch {
+            try { if (exportPlaylist(playlist)) message = "Playlist exported successfully." }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { message = "Export failed. Your original playlist was kept. Check the destination file before retrying." }
+            finally { fileBusy = false }
+        }
+    }
+    fun importJson() {
+        fileBusy = true
+        scope.launch {
+            try { imported = readPlaylistFile() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { message = "Import failed. Choose valid Utaloom JSON. No songs were changed." }
+            finally { fileBusy = false }
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxWidth < 600.dp * LocalDensity.current.fontScale
+        val edge = if (glass) glassGutter(maxWidth - scrollBarReserve) else 24.dp
         VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-        item { SongsHeader(playlist.name, shown) }
-        item {
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton({ rename = true }) { Text("Rename") }
-            TextButton({ add = true }) { Text("Add songs") }
-            TextButton({
-                fileBusy = true
-                scope.launch {
-                    try { if (exportPlaylist(playlist)) message = "Playlist exported successfully." }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { message = "Export failed. Your original playlist was kept. Check the destination file before retrying." }
-                    finally { fileBusy = false }
+            item {
+                SongsHeader(playlist.name, shown, showControls = playlist.songs.isNotEmpty()) {
+                    if (playlist.songs.isNotEmpty()) AndroidPlaylistArtwork(playlist.songs, if (compact) 72.dp else 96.dp, settings.hideExplicit)
                 }
-            }, enabled = !fileBusy) { Text("Export JSON") }
-            TextButton({
-                fileBusy = true
-                scope.launch {
-                    try { imported = readPlaylistFile() }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { message = "Import failed. Choose valid Utaloom JSON. No songs were changed." }
-                    finally { fileBusy = false }
-                }
-            }, enabled = !fileBusy) { Text("Import songs") }
-            TextButton({ fileImport = true }, enabled = !fileBusy) { Text("Import CSV / M3U") }
-            TextButton({ delete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-        }
-        }
-        item { LibrarySearch(query, { query = it }, sort, { sort = it }) }
-        if (shown.isEmpty()) item { Text(if (playlist.songs.isEmpty()) "Add songs from your library, search, or import a JSON playlist." else "No songs match the current filters.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                itemsIndexed(shown, key = { _, song -> song.id }) { i, song ->
-                    val original = playlist.songs.indexOfFirst { it.id == song.id }
-                    val reorder = query.isBlank() && sort == "Original order" && (!settings.hideExplicit || playlist.songs.none { it.explicit })
-                    SongRow(song, { Player.playQueue(shown, i, playlist.name) }, index = i + 1, playing = player.current?.id == song.id,
-                        extraMenu = { close ->
-                            if (compact && reorder) {
-                                if (original > 0) MenuItem("Move up", Icons.Default.ArrowUpward) { Library.moveInPlaylist(id, original, original - 1); close() }
-                                if (original < playlist.songs.lastIndex) MenuItem("Move down", Icons.Default.ArrowDownward) { Library.moveInPlaylist(id, original, original + 1); close() }
+            }
+            item {
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = edge),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (glass) {
+                        GlassCatalogAction("Add songs", { add = true }, icon = Icons.Default.Add)
+                        GlassCatalogAction("Rename", { rename = true }, icon = Icons.Default.Edit)
+                        var open by remember { mutableStateOf(false) }
+                        Box {
+                            GlassCatalogIcon(Icons.Default.MoreHoriz, "Playlist options", { open = true })
+                            DropdownMenu(open, { open = false }) {
+                                DropdownMenuItem({ Text("Export JSON") }, { open = false; exportJson() }, enabled = !fileBusy)
+                                DropdownMenuItem({ Text("Import songs") }, { open = false; importJson() }, enabled = !fileBusy)
+                                DropdownMenuItem({ Text("Import CSV / M3U") }, { open = false; fileImport = true }, enabled = !fileBusy)
+                                HorizontalDivider()
+                                DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { open = false; delete = true })
                             }
-                            MenuItem("Remove from this playlist", Icons.Default.Delete) { remove = song; close() }
-                        },
-                        trailing = if (compact || !reorder) null else ({
-                            IconButton({ Library.moveInPlaylist(id, original, original - 1) }, enabled = original > 0) { Icon(Icons.Default.ArrowUpward, "Move ${song.title} up") }
-                            IconButton({ Library.moveInPlaylist(id, original, original + 1) }, enabled = original < playlist.songs.lastIndex) { Icon(Icons.Default.ArrowDownward, "Move ${song.title} down") }
-                        }))
+                        }
+                    } else {
+                        TextButton({ rename = true }) { Text("Rename") }
+                        TextButton({ add = true }) { Text("Add songs") }
+                        TextButton(::exportJson, enabled = !fileBusy) { Text("Export JSON") }
+                        TextButton(::importJson, enabled = !fileBusy) { Text("Import songs") }
+                        TextButton({ fileImport = true }, enabled = !fileBusy) { Text("Import CSV / M3U") }
+                        TextButton({ delete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    }
                 }
+            }
+            if (glass && playlist.songs.isEmpty()) {
+                item { GlassLibraryMessage(Icons.AutoMirrored.Filled.QueueMusic, "Add songs from your library or import a playlist from Playlist options.") }
+                return@VScrollColumn
+            }
+            item { LibrarySearch(query, { query = it }, sort, { sort = it }) }
+            if (shown.isEmpty()) item { Text(if (playlist.songs.isEmpty()) "Add songs from your library, search, or import a JSON playlist." else "No songs match the current filters.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            val reorder = query.isBlank() && sort == "Original order" && (!settings.hideExplicit || playlist.songs.none { it.explicit })
+            itemsIndexed(shown, key = { _, song -> song.id }) { i, song ->
+                val original = if (reorder && shown.size != playlist.songs.size) playlist.songs.indexOfFirst { it.id == song.id } else i
+                SongRow(song, { Player.playQueue(shown, i, playlist.name) }, index = i + 1, playing = player.current?.id == song.id,
+                    extraMenu = { close ->
+                        if (compact && reorder) {
+                            if (original > 0) MenuItem("Move up", Icons.Default.ArrowUpward) { Library.moveInPlaylist(id, original, original - 1); close() }
+                            if (original < playlist.songs.lastIndex) MenuItem("Move down", Icons.Default.ArrowDownward) { Library.moveInPlaylist(id, original, original + 1); close() }
+                        }
+                        MenuItem("Remove from this playlist", Icons.Default.Delete) { remove = song; close() }
+                    },
+                    trailing = if (compact || !reorder) null else ({
+                        IconButton({ Library.moveInPlaylist(id, original, original - 1) }, enabled = original > 0) { Icon(Icons.Default.ArrowUpward, "Move ${song.title} up") }
+                        IconButton({ Library.moveInPlaylist(id, original, original + 1) }, enabled = original < playlist.songs.lastIndex) { Icon(Icons.Default.ArrowDownward, "Move ${song.title} down") }
+                    }))
+            }
         }
     }
     if (rename) PlaylistNameDialog("Rename playlist", playlist.name, { rename = false }) { Library.renamePlaylist(id, it) }
@@ -522,6 +648,7 @@ fun LocalPlaylistScreen(id: String) {
 private fun AddPlaylistSongsDialog(id: String, onDismiss: () -> Unit) {
     val lib by Stores.library.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
+    val glass = isUtaloomGlass
     val existing = lib.playlists.firstOrNull { it.id == id }?.songs.orEmpty().map { it.id }.toSet()
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Song>>(emptyList()) }
@@ -530,31 +657,53 @@ private fun AddPlaylistSongsDialog(id: String, onDismiss: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val choices = (knownSongs(lib) + results).distinctBy { it.id }.filter { it.id !in existing && (!settings.hideExplicit || !it.explicit) && (query.isBlank() || "${it.title} ${it.artistText}".contains(query.trim(), true)) }
+    val canSearch = !busy && query.trim().length in 1..200
+    fun searchOnline() {
+        if (!canSearch) return
+        val q = query.trim()
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                Library.addSearch(q)
+                results = withContext(Dispatchers.IO) { YouTube.search(q, YouTube.SearchFilter.FILTER_SONG).getOrThrow().items.filterIsInstance<SongItem>().map { it.toSong() } }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = "Search failed. Check your connection and try again." }
+            finally { busy = false }
+        }
+    }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Add songs") }, text = {
         VScrollColumn(Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(max = 350.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Find songs") }) }
             item {
-            TextButton({
-                val q = query.trim()
-                busy = true; error = null
-                scope.launch {
-                    try {
-                        Library.addSearch(q)
-                        results = withContext(Dispatchers.IO) { YouTube.search(q, YouTube.SearchFilter.FILTER_SONG).getOrThrow().items.filterIsInstance<SongItem>().map { it.toSong() } }
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { error = "Search failed. Check your connection and try again." }
-                    finally { busy = false }
-                }
-            }, enabled = !busy && query.trim().length in 1..200) { Text(if (busy) "Searching…" else "Search YouTube Music") }
+                if (glass) GlassSearchField(query, { query = it }, "Find songs",
+                    onSearch = if (settings.offlineMode) null else ({ searchOnline() }))
+                else OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Find songs") })
+            }
+            item {
+                val label = if (busy) "Searching…" else "Search YouTube Music"
+                if (glass) GlassCatalogAction(label, ::searchOnline, icon = Icons.Default.Search, enabled = canSearch)
+                else TextButton(::searchOnline, enabled = canSearch) { Text(label) }
             }
             error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-                if (choices.isEmpty()) item { Text("No matching songs. Search YouTube Music above.", Modifier.padding(12.dp)) }
-                items(choices, key = { it.id }) { song ->
-                    Row(Modifier.fillMaxWidth().clickable { selected = if (song.id in selected) selected - song.id else selected + song.id }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(song.id in selected, { selected = if (it) selected + song.id else selected - song.id })
-                        Column(Modifier.weight(1f)) { Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(song.artistText, maxLines = 1, style = MaterialTheme.typography.bodySmall) }
+            if (choices.isEmpty()) item { Text("No matching songs. Search YouTube Music above.", Modifier.padding(12.dp)) }
+            items(choices, key = { it.id }) { song ->
+                val interaction = rememberControlInteraction()
+                val row = if (glass) Modifier.desktopControl(interaction) else Modifier
+                Row(row.fillMaxWidth().clickable(interaction, androidx.compose.foundation.LocalIndication.current) {
+                    selected = if (song.id in selected) selected - song.id else selected + song.id
+                }.padding(vertical = if (glass) 2.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(song.id in selected, { selected = if (it) selected + song.id else selected - song.id })
+                    if (glass) {
+                        Thumb(song.thumbnail, 42.dp)
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(song.artistText, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                            color = if (glass) MaterialTheme.colorScheme.onSurfaceVariant else LocalContentColor.current)
                     }
                 }
+            }
         }
     }, confirmButton = { TextButton({ Library.addToPlaylist(id, (knownSongs(lib) + results).distinctBy { it.id }.filter { it.id in selected }); onDismiss() }, enabled = selected.isNotEmpty()) { Text("Add ${selected.size} songs") } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } })

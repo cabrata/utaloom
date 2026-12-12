@@ -12,6 +12,7 @@ class AndroidPreferencesTest {
         val settings = Settings(appStyle = "glass", darkMode = "black", offlineMode = true, downloadQuality = "LOW", autoDownloadOnLike = true,
             autoRadio = false, autoSkipOnError = false, persistentQueue = false, persistentShuffleAcrossQueues = true,
             rememberShuffleAndRepeat = true, savedShuffle = true, savedRepeatMode = "ALL", preferDolbyAtmos = false,
+            audioQuality = "HI_RES", loudnessLevel = "BALANCED",
             playerBackgroundStyle = "gradient", showLyricsPreview = false, sleepTimerStopAfterCurrentSong = true,
             sleepTimerFadeOut = true, authUser = 2, lyricsTranslate = true, lyricsTargetLanguage = "ID", lyricsTranslationKey = "keep-secret")
         val text = Backup.encode(library, settings)
@@ -22,6 +23,9 @@ class AndroidPreferencesTest {
         assertEquals(JsonPrimitive("black"), restored.settings["darkMode"])
         assertEquals(JsonPrimitive(true), restored.settings["offlineMode"])
         assertEquals(JsonPrimitive("LOW"), restored.settings["downloadQuality"])
+        assertEquals(JsonPrimitive("HI_RES"), restored.settings["audioQuality"])
+        assertEquals(JsonPrimitive("BALANCED"), restored.settings["loudnessLevel"])
+        assertEquals(JsonPrimitive(false), restored.settings["preferDolbyAtmos"])
         assertEquals(JsonPrimitive(false), restored.settings["persistentQueue"])
         assertEquals(JsonPrimitive(true), restored.settings["lyricsTranslate"])
         assertEquals(JsonPrimitive("ID"), restored.settings["lyricsTargetLanguage"])
@@ -33,7 +37,7 @@ class AndroidPreferencesTest {
     }
 
     @Test fun invalidPreferencesAndDailyStatisticsAreRejectedAtBackupBoundary() {
-        for (settings in listOf(Settings(appStyle = "unknown"), Settings(downloadQuality = "FLAC"))) {
+        for (settings in listOf(Settings(appStyle = "unknown"), Settings(downloadQuality = "FLAC"), Settings(loudnessLevel = "bad"))) {
             assertTrue(runCatching { Backup.encode(LibraryState(), settings) }.isFailure)
         }
         for (day in listOf("2026-02-30", "2026-1-2", "invalid")) {

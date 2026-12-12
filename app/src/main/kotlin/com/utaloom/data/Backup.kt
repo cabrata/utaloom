@@ -1,6 +1,8 @@
 package com.utaloom.data
 
 import com.utaloom.lyrics.TranslationProvider
+import com.utaloom.playback.LoudnessLevel
+import com.utaloom.playback.StreamQuality
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import java.io.File
@@ -31,7 +33,7 @@ object Backup {
         "useLoginForBrowse", "contentLanguage", "contentCountry", "hideExplicit", "hideVideoSongs", "hideYoutubeShorts", "pauseHistory", "pauseSearchHistory",
         "ltAutoApproveJoins", "ltAutoApproveSuggestions", "ltSyncVolume", "lyricsOrder", "lyricsDisabled", "lyricsTextSize", "minimizeToTray",
         "equalizerEnabled", "equalizerPreset", "equalizerPreamp", "equalizerBands", "crossfadeSeconds", "gaplessPlayback", "skipSilence",
-        "playbackSpeed", "playbackPitch", "lastFmEnabled", "listenBrainzEnabled", "discordEnabled",
+        "playbackSpeed", "playbackPitch", "loudnessLevel", "lastFmEnabled", "listenBrainzEnabled", "discordEnabled",
         "lyricsRomanize", "lyricsRomanizationLanguage", "lyricsRomanizeList", "lyricsRomanizeAsMain", "lyricsRomanizeCyrillicByLine",
         "lyricsTranslate", "lyricsTargetLanguage", "lyricsTranslationProvider",
         "miniPlayerAlwaysOnTop", "globalHotkeysEnabled", "globalHotkeys",
@@ -215,7 +217,8 @@ object Backup {
         document.queue.title?.let { text(it, 2000, "queue title") }
         val settings = applySafeSettings(Settings(), document.settings)
         require(settings.darkMode in listOf("system", "dark", "light", "black") && settings.appStyle in listOf("material", "glass") &&
-            settings.audioQuality in listOf("AUTO", "LOSSLESS", "HIGH", "LOW") && settings.downloadQuality in listOf("AUTO", "HIGH", "LOW") &&
+            StreamQuality.entries.any { it.name == settings.audioQuality } && LoudnessLevel.entries.any { it.name == settings.loudnessLevel } &&
+            settings.downloadQuality in listOf("AUTO", "HIGH", "LOW", "HI_RES") &&
             settings.volume in 0..100 && settings.playerBackgroundStyle in listOf("theme", "gradient", "blur", "canvas") && settings.savedRepeatMode in listOf("OFF", "ALL", "ONE")) { "Invalid backup preferences" }
         require(settings.lyricsTextSize in 8..100 && settings.lyricsOrder.size <= 100 && settings.lyricsDisabled.size <= 100) { "Invalid lyrics preferences" }
         (settings.lyricsOrder + settings.lyricsDisabled).forEach { text(it, 100, "lyrics provider") }

@@ -4,8 +4,12 @@ import com.utaloom.data.Stores
 import com.utaloom.innertube.YouTube
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -177,7 +181,7 @@ object MusicAddons {
 
     private val baseClient = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
 
-    private data class RequestKey(val songId: String, val atmos: Boolean, val forDownload: Boolean)
+    private data class RequestKey(val songId: String, val atmos: Boolean, val forDownload: Boolean, val quality: StreamQuality)
     private class Result(val stream: Stream?, val expiresAt: Long, val key: List<MusicAddon>)
     private val results = ConcurrentHashMap<RequestKey, Result>()
 
@@ -236,10 +240,63 @@ object MusicAddons {
             ?: "LOSSLESS"
     }
 
-    /**
-     * Stream for this song from the first enabled add-on that has it, in list order. Hits and misses
-     * are remembered per song and request mode; changing add-ons or quality forgets them.
-     */
+    /** Only request a Hi-Res value the server advertises. Keep explicit lower quality limits intact. */
+    internal fun hiResRequest(addon: MusicAddon): MusicAddon {
+        if (qualityCeiling(addon) < 2) return addon
+        val choice = addon.qualities.firstOrNull { HI_RES_HINT.containsMatchIn("${it.value} ${it.label}") }
+            ?: return addon
+        return addon.copy(params = addon.params + (QUALITY to choice.value))
+    }
+
+    // A quality label alone cannot turn a lossy stream into a lossless one. Ties retain source order.
+    private val formatOrder = compareBy<Stream>(
+        { it.isDolbyAtmos },
+        { it.codec == "eac3-joc" },
+        { it.codec in LOSSLESS_CODECS },
+        { it.bitDepth ?: 0 },
+        { it.sampleRateHz ?: 0 },
+        { it.bitrateKbps ?: 0 },
+    )
+
+    internal suspend fun chooseSource(
+        enabled: List<MusicAddon>,
+        quality: StreamQuality,
+        compareAll: Boolean = quality.compareSources,
+        fetch: suspend (MusicAddon) -> Stream?,
+    ): Stream? {
+        if (!quality.allowsAddons) return null
+        suspend fun request(addon: MusicAddon): Stream? = try {
+            fetch(if (quality == StreamQuality.HI_RES) hiResRequest(addon) else addon)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Upstream exceptions may contain private URLs.
+            System.err.println("[W] Add-on ${addon.name} unavailable")
+            null
+        }
+        if (!compareAll) return enabled.firstNotNullOfOrNull { request(it) }
+        // A slower Atmos/Hi-Res provider can beat the first response.
+        return coroutineScope {
+            enabled.map { addon -> async { withTimeoutOrNull(8_000) { request(addon) } } }
+                .awaitAll().filterNotNull().maxWithOrNull(formatOrder)
+        }
+    }
+
+    internal fun worthUpgrading(stream: Stream, playingKbps: Int?): Boolean =
+        stream.isDolbyAtmos || stream.codec in LOSSLESS_CODECS ||
+            (playingKbps != null && playingKbps > 0 && (stream.bitrateKbps ?: 0) - playingKbps >= 96)
+
+    internal suspend fun resolveUpgrade(
+        preferences: PlaybackQuality, title: String, artists: List<String>, durationSec: Int, playingKbps: Int?,
+    ): Stream? = withContext(Dispatchers.IO) {
+        if (Stores.settings.value.offlineMode || durationSec <= 0) return@withContext null
+        chooseSource(preferences.addons.filter { it.enabled }, preferences.quality, compareAll = true) { addon ->
+            resolveFrom(addon, title, artists, durationSec, preferences.atmos, false, preferences.quality,
+                upgrade = true, playingKbps = playingKbps)
+        }
+    }
+
+    /** Cache both hits and misses by song, source configuration, format preference and use. */
     suspend fun resolve(
         songId: String,
         addons: List<MusicAddon>,
@@ -248,26 +305,20 @@ object MusicAddons {
         durationSec: Int?,
         atmos: Boolean = Stores.settings.value.preferDolbyAtmos,
         forDownload: Boolean = false,
+        quality: StreamQuality = StreamQuality.AUTO,
     ): Stream? {
-        if (Stores.settings.value.offlineMode) return null
+        if (Stores.settings.value.offlineMode || !quality.allowsAddons) return null
         val enabled = addons.filter { it.enabled && (!forDownload || it.downloadsAllowed) }
         if (enabled.isEmpty()) return null
-        val key = RequestKey(songId, atmos, forDownload)
+        val key = RequestKey(songId, atmos, forDownload, quality)
         val now = System.currentTimeMillis()
         results[key]?.takeIf { it.expiresAt > now && it.key == enabled }?.let { return it.stream }
         val stream = withContext(Dispatchers.IO) {
-            enabled.firstNotNullOfOrNull { addon ->
-                try {
-                    resolveFrom(addon, title, artists, durationSec, atmos, forDownload)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // URLs and upstream errors can contain the user's private access token.
-                    System.err.println("[W] Add-on ${addon.name} unavailable")
-                    null
-                }
+            chooseSource(enabled, quality) { addon ->
+                resolveFrom(addon, title, artists, durationSec, atmos, forDownload, quality)
             }
         }
+        if (Stores.settings.value.offlineMode) return null
         results[key] = Result(stream, System.currentTimeMillis() + if (stream != null) HIT_TTL_MS else MISS_TTL_MS, enabled)
         return stream
     }
@@ -286,6 +337,9 @@ object MusicAddons {
         durationSec: Int?,
         atmos: Boolean,
         forDownload: Boolean,
+        quality: StreamQuality,
+        upgrade: Boolean = false,
+        playingKbps: Int? = null,
     ): Stream? {
         val params = requestParams(addon, atmos)
         val searchParams = params + buildMap {
@@ -294,7 +348,7 @@ object MusicAddons {
             artists.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { put("artist", it) }
         }
         val tracks = get<SearchResponse>(addon.url, listOf("search"), searchParams).tracks
-        return selectStream(addon, tracks, title, artists, durationSec, atmos, forDownload) { match ->
+        return selectStream(addon, tracks, title, artists, durationSec, atmos, forDownload, quality, upgrade, playingKbps) { match ->
             get<StreamResponse>(addon.url, listOf("stream", match.id), params)
         }
     }
@@ -307,10 +361,22 @@ object MusicAddons {
         durationSec: Int?,
         atmos: Boolean,
         forDownload: Boolean = false,
+        quality: StreamQuality = StreamQuality.AUTO,
+        upgrade: Boolean = false,
+        playingKbps: Int? = null,
         fetch: suspend (Track) -> StreamResponse?,
     ): Stream? {
         val ceiling = qualityCeiling(addon)
-        for (match in streamCandidates(tracks, title, artists, durationSec, atmos, ceiling)) {
+        // A mid-song switch needs both a real artist credit and a close duration before ranking.
+        val candidates = if (!upgrade) tracks else tracks.filter { track ->
+            durationSec != null && track.duration != null && abs(track.duration - durationSec) <= 2.0 &&
+                artists.any { artist ->
+                    val wanted = fold(artist).split(WORD_SPLIT).filter { it.isNotEmpty() }.joinToString(" ")
+                    val credit = fold(track.artist).split(WORD_SPLIT).filter { it.isNotEmpty() }.joinToString(" ")
+                    wanted.isNotEmpty() && " $wanted " in " $credit "
+                }
+        }
+        for (match in streamCandidates(candidates, title, artists, durationSec, atmos, ceiling)) {
             val stream = try {
                 fetch(match)
             } catch (e: CancellationException) {
@@ -321,7 +387,12 @@ object MusicAddons {
                 null
             }
             if (qualityRank("${stream?.quality} ${stream?.streamQuality} ${stream?.audioQuality} ${stream?.format}") > ceiling) continue
-            buildStream(addon, match, stream, atmos, forDownload)?.takeIf { qualityAllowed(it, ceiling) }?.let { return it }
+            val candidate = buildStream(addon, match, stream, atmos, forDownload) ?: continue
+            if (!qualityAllowed(candidate, ceiling)) continue
+            if (upgrade && !worthUpgrading(candidate, playingKbps)) continue
+            if (quality.compareSources && !candidate.isDolbyAtmos && candidate.codec !in LOSSLESS_CODECS) continue
+            if (forDownload && quality == StreamQuality.HI_RES && candidate.codec != "flac") continue
+            return candidate
         }
         return null
     }
@@ -350,7 +421,7 @@ object MusicAddons {
     internal fun qualityAllowed(stream: Stream, ceiling: Int): Boolean {
         val rank = when {
             (stream.bitDepth ?: 0) > 16 || (stream.sampleRateHz ?: 0) > 48_000 -> 2
-            stream.isDolbyAtmos || (stream.bitrateKbps ?: 0) >= 256 || stream.codec in setOf("flac", "alac", "wav", "pcm", "ape", "aiff") -> 1
+            stream.isDolbyAtmos || (stream.bitrateKbps ?: 0) >= 256 || stream.codec in LOSSLESS_CODECS -> 1
             else -> 0
         }
         return maxOf(rank, qualityRank(stream.quality.orEmpty())) <= ceiling

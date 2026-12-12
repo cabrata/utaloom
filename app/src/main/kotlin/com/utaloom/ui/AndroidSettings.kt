@@ -2,6 +2,8 @@ package com.utaloom.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -25,20 +27,27 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-/** Android's 24 dp group ends, 6 dp inner corners and 4 dp row gaps, without a desktop form rail. */
 @Composable
-internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroup(title: String, withIcons: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    if (isUtaloomGlass) {
+        GlassPreferenceGroup(title, withIcons, content)
+        return
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.padding(start = if (isUtaloomGlass) 16.dp else 4.dp, top = 8.dp).semantics { heading() },
+        Text(title, Modifier.padding(start = 4.dp, top = 8.dp).semantics { heading() },
             style = MaterialTheme.typography.labelLarge,
-            color = if (isUtaloomGlass) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+            color = MaterialTheme.colorScheme.primary)
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)),
-            verticalArrangement = Arrangement.spacedBy(if (isUtaloomGlass) 0.dp else 4.dp), content = content)
+            verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
     }
 }
 
 @Composable
 internal fun SettingsBlock(content: @Composable ColumnScope.() -> Unit) {
+    if (isUtaloomGlass) {
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer), content = content)
+        return
+    }
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(content = content)
     }
@@ -71,6 +80,14 @@ internal fun SettingsActionRow(
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    if (isUtaloomGlass) {
+        GlassPreferenceRow(title, description, icon, interaction,
+            modifier.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)) {
+            Icon(if (selected) Icons.Default.Check else Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+                Modifier.size(20.dp), tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
     val focused by interaction.collectIsFocusedAsState()
     Surface(onClick = onClick, modifier = modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand),
         shape = RoundedCornerShape(6.dp), interactionSource = interaction,
@@ -89,9 +106,18 @@ internal fun SettingsToggle(
     description: String,
     checked: Boolean,
     enabled: Boolean = true,
+    glassIcon: ImageVector? = null,
     onChange: (Boolean) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    if (isUtaloomGlass) {
+        GlassPreferenceRow(title, description, glassIcon, interaction,
+            Modifier.toggleable(checked, interactionSource = interaction, indication = null,
+                enabled = enabled, role = Role.Switch, onValueChange = onChange), enabled = enabled) {
+            GlassPreferenceSwitch(checked, enabled, interaction)
+        }
+        return
+    }
     val focused by interaction.collectIsFocusedAsState()
     Surface(Modifier.fillMaxWidth().pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
         .toggleable(checked, interactionSource = interaction, indication = LocalIndication.current,
@@ -103,16 +129,50 @@ internal fun SettingsToggle(
 }
 
 @Composable
-internal fun SettingsChoice(title: String, description: String, selected: String, options: List<Pair<String, String>>, onChange: (String) -> Unit) {
+internal fun SettingsSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    if (!isUtaloomGlass) {
+        Switch(checked, onCheckedChange, modifier, enabled = enabled)
+        return
+    }
+    val interaction = rememberControlInteraction()
+    // A null callback means the enclosing preference row already owns the toggle.
+    val target = if (onCheckedChange == null) modifier else modifier
+        .desktopControl(interaction, enabled = enabled)
+        .toggleable(checked, interactionSource = interaction, indication = null,
+            enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+        .heightIn(min = 48.dp)
+    Box(target, contentAlignment = Alignment.Center) {
+        GlassPreferenceSwitch(checked, enabled, interaction)
+    }
+}
+
+@Composable
+internal fun SettingsChoice(
+    title: String,
+    description: String,
+    selected: String,
+    options: List<Pair<String, String>>,
+    glassIcon: ImageVector? = null,
+    onChange: (String) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     val label = options.firstOrNull { it.first == selected }?.second ?: selected
+    val glass = isUtaloomGlass
     Box {
         SettingsActionRow(title, listOf(label, description).filter(String::isNotBlank).joinToString("\n"),
-            Modifier.semantics { contentDescription = "$title: $label" }, onClick = { open = true })
-        DropdownMenu(open, { open = false }) {
+            Modifier.semantics { contentDescription = "$title: $label" }, icon = if (glass) glassIcon else null,
+            onClick = { open = true })
+        DropdownMenu(open, { open = false }, shape = if (glass) glassShape(20.dp) else MenuDefaults.shape,
+            containerColor = if (glass) MaterialTheme.colorScheme.surfaceContainer else MenuDefaults.containerColor) {
             options.forEach { (value, text) ->
                 DropdownMenuItem(text = { Text(text) }, onClick = { onChange(value); open = false },
-                    trailingIcon = { if (value == selected) Icon(Icons.Default.Check, null) },
+                    trailingIcon = { if (value == selected) Icon(Icons.Default.Check, null,
+                        tint = if (glass) MaterialTheme.colorScheme.primary else LocalContentColor.current) },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
             }
         }

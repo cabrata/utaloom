@@ -23,7 +23,6 @@ import com.utaloom.data.Stores
 import com.utaloom.platform.CanvasVideoTest
 import com.utaloom.platform.NativeLibs
 import com.utaloom.playback.Player
-import kotlinx.coroutines.Dispatchers
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 import org.junit.Assert.assertEquals
@@ -65,13 +64,18 @@ class CanvasArtworkTest {
         try {
             Stores.settings.update { it.copy(spotifySpDc = null, lyricsDisabled = it.lyricsProviderOrder.toSet()) }
             Player.playQueue(listOf(Song("canvas-layout", "A long song title for small windows", listOf("Utaloom"))), play = false)
-            for ((width, height, compact) in listOf(Triple(900, 540, false), Triple(1280, 820, false), Triple(360, 640, true))) {
+            for ((width, height, compact) in listOf(Triple(720, 460, true), Triple(900, 540, false), Triple(1280, 820, false), Triple(360, 640, true))) {
                 Scene(width, height) { FullPlayer({}, false, {}, compact) }.use { ui ->
-                    for (description in listOf("Close player", "Play", "Playback position", "Now playing artwork")) {
+                    for (description in listOf("Close player", "Play", "Playback position", "Now playing artwork", "More options", "Repeat: off")) {
                         val bounds = checkNotNull(ui.description(description)) { "Missing $description at $width x $height" }.boundsInRoot
                         assertTrue("$description must fit $width x $height: $bounds",
                             bounds.width > 0 && bounds.height > 0 && bounds.left >= 0 && bounds.top >= 0 && bounds.right <= width && bounds.bottom <= height)
+                        if (description == "More options") assertTrue("Full action row must fit", bounds.height >= 44f)
                     }
+                    val artwork = checkNotNull(ui.description("Now playing artwork")).boundsInRoot
+                    val play = checkNotNull(ui.description("Play")).boundsInRoot
+                    if (width > height) assertTrue(artwork.right < play.left)
+                    else assertTrue(artwork.bottom < play.top)
                     ui.capture("player-${width}x$height")
                 }
             }
@@ -108,7 +112,8 @@ class CanvasArtworkTest {
     }
 
     private class Scene(private val width: Int, private val height: Int, content: @Composable () -> Unit) : AutoCloseable {
-        private val recomposer = FrameRecomposer(Dispatchers.Unconfined)
+        private val uiThread = TestSceneDispatcher()
+        private val recomposer = FrameRecomposer(uiThread)
         private var owner: SemanticsOwner? = null
         private val context = object : PlatformContext by PlatformContext.Empty() {
             override val semanticsOwnerListener = object : PlatformContext.SemanticsOwnerListener {
@@ -124,6 +129,7 @@ class CanvasArtworkTest {
         init { scene.setContent { MaterialTheme { content() } }; frame() }
         fun frame(count: Int = 4) {
             repeat(count) {
+                uiThread.drain()
                 time += 16_000_000
                 recomposer.performFrame(time)
                 scene.measureAndLayout()

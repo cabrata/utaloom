@@ -50,6 +50,32 @@ fun main(args: Array<String>) = runBlocking {
         Player.pause(fromRemote = true)
         withTimeout(5000) { while (Player.state.value.isPlaying) delay(50) }
         println("native paused buffer readiness, playback, seek, pause and guest restrictions: OK")
+        // Optional real 24-bit/96 kHz fixture, e.g. generated from silence with FFmpeg.
+        System.getenv("UTALOOM_SMOKE_FLAC")?.let { fixture ->
+            Player.remoteControlled = false
+            Player.stop()
+            val track = Song("hires000001", "Hi-Res smoke", listOf("Utaloom"), duration = 6)
+            val flac = Paths.downloads.resolve("${track.id}.flac")
+            java.io.File(fixture).copyTo(flac, overwrite = true)
+            try {
+                Library.setDownloaded(track.id, flac.absolutePath, track)
+                Player.playQueue(listOf(track))
+                withTimeout(8_000) {
+                    while (Player.state.value.positionMs < 500 || Player.state.value.audioQuality?.measured == null) delay(50)
+                }
+                val quality = checkNotNull(Player.state.value.audioQuality)
+                println("Native FLAC: $quality")
+                check(quality.tier == com.utaloom.playback.AudioQualityInfo.Tier.HI_RES)
+                // The encoded channel count comes from STREAMINFO. Keep libVLC's independent track report.
+                check(quality.reported?.bitDepth == 24 && quality.reported?.channels == 2 && quality.reported?.sampleRateHz == 96000)
+                check(quality.measured?.mimeType == "flac" && quality.measured?.sampleRateHz == 96000)
+                check(quality.badge == "Hi-Res · 96 kHz")
+            } finally {
+                Player.stop()
+                Library.setDownloaded(track.id, null)
+                flac.delete()
+            }
+        }
         if ("network" in args) {
             Player.remoteControlled = false
             Player.stop()

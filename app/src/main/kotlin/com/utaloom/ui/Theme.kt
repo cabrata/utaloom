@@ -2,7 +2,6 @@ package com.utaloom.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -13,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.dp
 import com.utaloom.data.Stores
 
@@ -148,49 +149,82 @@ val isUtaloomGlass: Boolean
     @Composable get() = LocalAppStyle.current == "glass"
 
 // Strong titles identify each collection; native sans keeps long track names easy to scan.
-private val GlassTypography = AppTypography.copy(
-    headlineLarge = AppTypography.headlineLarge.copy(fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.7).sp),
-    headlineMedium = AppTypography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.5).sp),
-    headlineSmall = AppTypography.headlineSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
-    titleLarge = AppTypography.titleLarge.copy(fontWeight = FontWeight.Bold),
-)
+private val GlassTypography = with(AppTypography) {
+    fun TextStyle.heading() = copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em)
+    fun TextStyle.label() = copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em)
+    copy(
+        displayLarge = displayLarge.heading(),
+        displayMedium = displayMedium.heading(),
+        displaySmall = displaySmall.heading(),
+        headlineLarge = headlineLarge.heading().copy(fontSize = 34.sp, lineHeight = 40.sp),
+        headlineMedium = headlineMedium.heading(),
+        headlineSmall = headlineSmall.heading(),
+        titleLarge = titleLarge.heading(),
+        titleMedium = titleMedium.label(),
+        titleSmall = titleSmall.label(),
+        labelLarge = labelLarge.label(),
+        bodyLarge = bodyLarge.copy(letterSpacing = 0.sp),
+        bodyMedium = bodyMedium.copy(letterSpacing = 0.sp),
+    )
+}
 
 private val GlassThemeShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = GlassButtonShape,
+    small = glassShape(16.dp),
+    medium = glassShape(20.dp),
+    large = GlassGroupShape,
+    extraLarge = glassShape(32.dp),
 )
+
+/** Keep the artwork hue vivid while ensuring legible links even on the strongest grouped fill. */
+private fun glassAccent(seed: Color, night: Boolean, surface: Color): Color {
+    val (hue, saturation) = rgbToHsv(seed.red, seed.green, seed.blue)
+    val chroma = saturation.coerceIn(0.52f, 0.98f)
+    val background = surface.luminance() + 0.05f
+    fun shade(strength: Float) =
+        if (night) Color.hsv(hue, chroma * strength, 1f) else Color.hsv(hue, chroma, strength)
+    var low = 0f
+    var high = 1f
+    repeat(9) {
+        val candidate = (low + high) / 2f
+        val foreground = shade(candidate).luminance() + 0.05f
+        val contrast = if (night) foreground / background else background / foreground
+        if (contrast >= 4.5f) low = candidate else high = candidate
+    }
+    return shade(low)
+}
 
 internal fun appColorScheme(seed: Color, dark: Boolean, appStyle: String = "material", black: Boolean = false): ColorScheme {
     val night = dark || black
     val material = schemeFromSeed(seed, night)
     val scheme = if (appStyle != "glass") material else {
-        val page = if (night) Color(0xFF0D0D0F) else Color.White
-        val group = if (night) Color(0xFF19191D) else Color(0xFFF2F2F7)
-        val hsv = rgbToHsv(seed.red, seed.green, seed.blue)
-        // Bound artwork accents so small navigation labels retain AA contrast, including yellow covers.
-        val accent = Color.hsv(hsv[0], hsv[1].coerceIn(0.35f, 0.9f) * (if (night) 0.45f else 1f), if (night) 0.96f else 0.43f)
+        val page = if (night) Color.Black else Color.White
+        val group = if (night) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
+        val strongest = if (night) Color(0xFF3A3A3C) else Color(0xFFD1D1D6)
+        val ink = if (night) Color.White else Color.Black
+        val secondaryInk = if (night) Color(0xFFBDBDC7) else Color(0xFF51515A)
+        val accent = glassAccent(seed, night, strongest)
         // Neutral content planes let artwork lead; blue remains the default Utaloom action color.
         material.copy(
             primary = accent, onPrimary = if (night) Color.Black else Color.White,
             background = page, surface = page,
-            onBackground = if (night) Color(0xFFF6F6F9) else Color(0xFF17171B),
-            onSurface = if (night) Color(0xFFF6F6F9) else Color(0xFF17171B),
+            onBackground = ink, onSurface = ink,
             surfaceDim = if (night) page else group,
             surfaceBright = if (night) Color(0xFF303036) else Color.White,
             surfaceVariant = group,
-            onSurfaceVariant = if (night) Color(0xFFBDBDC7) else Color(0xFF565660),
+            onSurfaceVariant = secondaryInk,
             surfaceContainerLowest = page,
-            surfaceContainerLow = if (night) Color(0xFF141417) else Color(0xFFF8F8FB),
+            surfaceContainerLow = group,
             surfaceContainer = group,
-            surfaceContainerHigh = if (night) Color(0xFF28282E) else Color(0xFFE9E9F0),
-            surfaceContainerHighest = if (night) Color(0xFF36363D) else Color(0xFFDEDEE7),
+            surfaceContainerHigh = if (night) Color(0xFF2C2C2E) else Color(0xFFE5E5EA),
+            surfaceContainerHighest = strongest,
             primaryContainer = accent.copy(alpha = if (night) 0.18f else 0.09f).compositeOver(page),
             onPrimaryContainer = accent,
-            secondaryContainer = group,
-            onSecondaryContainer = if (night) Color(0xFFF6F6F9) else Color(0xFF17171B),
+            secondary = secondaryInk, onSecondary = page,
+            secondaryContainer = if (night) Color(0xFF2C2C2E) else Color(0xFFE5E5EA),
+            onSecondaryContainer = ink,
+            tertiary = accent, onTertiary = page,
+            surfaceTint = Color.Transparent,
             outline = if (night) Color(0xFF84848F) else Color(0xFF787883),
             outlineVariant = if (night) Color(0xFF383840) else Color(0xFFDADAE2),
         )
@@ -211,7 +245,7 @@ fun UtaloomTheme(
     val settings by Stores.settings.state.collectAsState()
     val style = appStyle ?: settings.appStyle
     val pureBlack = black ?: (settings.darkMode == "black")
-    val target = appColorScheme(seed, dark, style, pureBlack)
+    val target = remember(seed, dark, style, pureBlack) { appColorScheme(seed, dark, style, pureBlack) }
     @Composable
     fun anim(c: Color) = animateColorAsState(c, tween(600)).value
     val scheme = if (style == "glass" || pureBlack) target else target.copy(
@@ -226,7 +260,9 @@ fun UtaloomTheme(
     )
     CompositionLocalProvider(LocalAppStyle provides style) {
         MaterialTheme(colorScheme = scheme.withReadablePrimaryText(), typography = if (style == "glass") GlassTypography else AppTypography,
-            shapes = if (style == "glass") GlassThemeShapes else Shapes(), content = content)
+            shapes = if (style == "glass") GlassThemeShapes else Shapes()) {
+            if (style == "glass") GlassFocusScope(content) else content()
+        }
     }
 }
 

@@ -14,6 +14,7 @@ import com.utaloom.platform.NativeLibs
 import com.utaloom.platform.DesktopWindows
 import com.utaloom.platform.DiscordPresence
 import com.utaloom.platform.GlobalHotkeys
+import com.utaloom.platform.WindowsFullscreen
 import com.utaloom.platform.Scrobbling
 import com.utaloom.playback.Player
 import com.utaloom.together.ListenTogether
@@ -25,9 +26,20 @@ import com.utaloom.ui.DynamicIsland
 import com.utaloom.ui.DefaultSeed
 import com.utaloom.ui.UtaloomTheme
 import com.utaloom.ui.LocalCanvasActive
+import com.utaloom.ui.playerControls
 import com.utaloom.platform.positionDynamicIsland
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.swing.Swing
+import kotlinx.coroutines.withContext
 
 fun main() = runApp(exitProcessOnExit = true)
+
+private data class WindowedState(
+    val placement: WindowPlacement,
+    val bounds: java.awt.Rectangle?,
+    val insets: java.awt.Insets,
+)
 
 internal fun runApp(exitProcessOnExit: Boolean) {
     com.utaloom.ui.configureImageLoader()
@@ -48,66 +60,49 @@ internal fun runApp(exitProcessOnExit: Boolean) {
         val islandVisible by DesktopWindows.islandVisible.collectAsState()
         val miniState = rememberWindowState(size = DpSize(380.dp, 320.dp))
         val islandState = rememberWindowState(size = com.utaloom.ui.islandSize(false))
-        val windowState = rememberWindowState(size = DpSize(1280.dp, 820.dp))
-        var previousPlacement by remember { mutableStateOf(WindowPlacement.Floating) }
-        // Restoring bounds needs the outer rectangle: a request made while the window is still undecorated
-        // is treated as the client area and the window manager then adds its title bar height on top.
-        var previousBounds by remember { mutableStateOf<java.awt.Rectangle?>(null) }
-        var previousInsets by remember { mutableStateOf<java.awt.Insets?>(null) }
+        // AWT's usable work area is already in logical coordinates, including on HiDPI displays.
+        val area = remember { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }
+        val minimum = remember { java.awt.Dimension(minOf(380, area.width), minOf(500, area.height)) }
+        val windowState = rememberWindowState(
+            position = WindowPosition(androidx.compose.ui.Alignment.Center),
+            size = DpSize(
+                (area.width - 48).coerceIn(minimum.width, 1280).dp,
+                (area.height - 48).coerceIn(minimum.height, 820).dp,
+            ),
+        )
         var awtWindow by remember { mutableStateOf<androidx.compose.ui.awt.ComposeWindow?>(null) }
-        // Keyed separately from `fullscreen`: the resize Compose fires while leaving fullscreen would otherwise
-        // cancel the restore loop that is still waiting for the window manager to decorate the window again.
-        var restoreTo by remember { mutableStateOf<Pair<WindowPlacement, java.awt.Rectangle?>?>(null) }
-        var restoreRequest by remember { mutableStateOf(0) }
-        // Native resize feedback is not a user request and must not change the player or keyboard toggle intent.
+        var windowed by remember { mutableStateOf<WindowedState?>(null) }
+        var transition by remember { mutableIntStateOf(0) }
+        // Native resize feedback must never toggle the player or replace the user's windowed bounds.
         var fullscreen by remember { mutableStateOf(false) }
+        val windowsFullscreen = remember { if (isWindows) WindowsFullscreen() else null }
         fun setFullscreen(enabled: Boolean) {
             if (enabled == fullscreen) return
-            if (!isLinux) {
-                // Same as 1.2.0, which users found stable on Windows: let Compose drive the placement.
+            val w = awtWindow ?: return
+            if (isWindows) {
                 fullscreen = enabled
-                if (enabled && windowState.placement != WindowPlacement.Fullscreen && awtWindow?.placement != WindowPlacement.Fullscreen) previousPlacement = windowState.placement
-                windowState.placement = if (enabled) WindowPlacement.Fullscreen else previousPlacement
                 return
             }
-            // ponytail: the native placement juggling below works around X11 window managers. On Windows AWT's
-            // exclusive fullscreen is synchronous and re-entering it crashes (realFSWindow null), so only Linux uses it.
-            val w = awtWindow
-            fullscreen = enabled
-            restoreRequest++
-            if (enabled) {
-                val pending = restoreTo
-                if (pending != null) {
-                    previousPlacement = pending.first
-                    previousBounds = pending.second
-                } else {
-                    previousPlacement = windowState.placement
-                    previousBounds = w?.bounds?.takeIf { previousPlacement == WindowPlacement.Floating }
-                    val ins = w?.insets
-                    if (ins != null && ins.top > 0) previousInsets = ins
-                }
-                restoreTo = null
-                // Set native placement before state so a queued resize cannot mirror the old placement back.
-                if (w != null) {
-                    if (w.placement == WindowPlacement.Maximized) w.placement = WindowPlacement.Floating
-                    w.placement = WindowPlacement.Fullscreen
-                }
-                windowState.placement = WindowPlacement.Fullscreen
-            } else {
-                // Leave native fullscreen first: Compose mirrors native resizes back into the state, so a pending
-                // event would otherwise set the placement back to Fullscreen right after we asked it to leave.
-                if (w != null) {
-                    val dev = w.graphicsConfiguration.device
-                    if (dev.fullScreenWindow === w) dev.fullScreenWindow = null
-                    if (w.placement == WindowPlacement.Fullscreen) w.placement = WindowPlacement.Floating
-                    w.placement = previousPlacement
-                }
-                windowState.placement = previousPlacement
-                if (w != null) restoreTo = previousPlacement to previousBounds
-                previousBounds = null
+            // A second F11 during restoration must reuse the snapshot from before the first entry.
+            if (enabled && windowed == null) {
+                val placement = w.placement
+                windowed = WindowedState(placement, w.bounds.takeIf { placement == WindowPlacement.Floating }, w.insets)
             }
+            val target = if (enabled) WindowPlacement.Fullscreen else windowed?.placement ?: WindowPlacement.Floating
+            fullscreen = enabled
+            transition++
+            if (isLinux) {
+                // On X11 a queued resize may mirror the old native placement back to the state.
+                if (!enabled) {
+                    val device = w.graphicsConfiguration.device
+                    if (device.fullScreenWindow === w) device.fullScreenWindow = null
+                }
+                if (w.placement != WindowPlacement.Floating) w.placement = WindowPlacement.Floating
+                w.placement = target
+            }
+            windowState.placement = target
         }
-        val player by Player.state.collectAsState()
+        val player = playerControls()
         val icon = painterResource("icon.png")
         val trayState = rememberTrayState()
         val importing by PlaylistImports.progress.collectAsState()
@@ -120,6 +115,7 @@ internal fun runApp(exitProcessOnExit: Boolean) {
             }
         }
         fun showMain() {
+            if (isWindows) setFullscreen(false)
             visible = true
             windowState.isMinimized = false
             awtWindow?.toFront()
@@ -144,13 +140,13 @@ internal fun runApp(exitProcessOnExit: Boolean) {
         }
 
         if (isTraySupported) Tray(icon, state = trayState, tooltip = importing?.let { p -> if (p.total == 0) "Utaloom: importing playlist…" else "Utaloom: importing ${p.done} / ${p.total}" }
-            ?: player.current?.let { "${it.title} • ${it.artistText}" } ?: "Utaloom", onAction = { visible = true }, menu = {
+            ?: player.current?.let { "${it.title} • ${it.artistText}" } ?: "Utaloom", onAction = ::showMain, menu = {
             Item(if (player.isPlaying) "Pause" else "Play", onClick = Player::playPause)
             Item("Next", onClick = { Player.next() })
             Item("Previous", onClick = Player::previous)
             if (importing != null) { Separator(); Item("Cancel playlist import", onClick = PlaylistImports::cancel) }
             Separator()
-            Item("Show Utaloom", onClick = { visible = true })
+            Item("Show Utaloom", onClick = ::showMain)
             Item("Mini player", onClick = DesktopWindows::showMini)
             Item(if (settings.dynamicIslandEnabled && islandVisible) "Hide Dynamic Island" else "Show Dynamic Island", onClick = {
                 if (settings.dynamicIslandEnabled && islandVisible) DesktopWindows.closeIsland()
@@ -162,96 +158,95 @@ internal fun runApp(exitProcessOnExit: Boolean) {
             Item("Quit", onClick = ::quit)
         })
 
+        val handleKey: (KeyEvent) -> Boolean = { e ->
+            val isFullscreen = fullscreen
+            when {
+                e.type == KeyEventType.KeyDown && e.key == Key.F11 && (Player.state.value.current != null || isFullscreen) -> {
+                    setFullscreen(!isFullscreen)
+                    true
+                }
+                e.type == KeyEventType.KeyDown && e.key == Key.Escape && isFullscreen -> {
+                    setFullscreen(false)
+                    true
+                }
+                else -> shortcut(e)
+            }
+        }
         Window(
-            onCloseRequest = { if (isTraySupported && settings.minimizeToTray && (player.current != null || importing != null)) visible = false else quit() },
+            onCloseRequest = {
+                if (isTraySupported && settings.minimizeToTray && (player.current != null || importing != null)) {
+                    setFullscreen(false)
+                    visible = false
+                } else quit()
+            },
             visible = visible,
             state = windowState,
             title = player.current?.let { "${it.title} • ${it.artistText} - Utaloom" } ?: "Utaloom",
             icon = icon,
-            onPreviewKeyEvent = { e ->
-                val isFullscreen = fullscreen
-                when {
-                    e.type == KeyEventType.KeyDown && e.key == Key.F11 && (Player.state.value.current != null || isFullscreen) -> {
-                        setFullscreen(!isFullscreen)
-                        true
-                    }
-                    e.type == KeyEventType.KeyDown && e.key == Key.Escape && isFullscreen -> {
-                        setFullscreen(false)
-                        true
-                    }
-                    else -> shortcut(e)
-                }
-            },
+            onPreviewKeyEvent = handleKey,
         ) {
-            window.minimumSize = java.awt.Dimension(900, 600)
-            // ponytail: Compose 1.12.1 restores before the WM re-adds decorations; remove this bounded settling loop
-            // when its native fullscreen transition preserves decorated bounds reliably.
-            LaunchedEffect(restoreRequest) {
-                val placement = restoreTo?.first ?: return@LaunchedEffect
-                val target = restoreTo?.second
-                val request = restoreRequest
-                var stable = 0
-                repeat(60) {
-                    // Check the live token too: re-entry can precede the recomposition cancelling this effect.
-                    if (request != restoreRequest) return@LaunchedEffect
-                    if (window.placement != placement) {
-                        if (window.placement == WindowPlacement.Fullscreen) window.placement = WindowPlacement.Floating
-                        window.placement = placement
+            DisposableEffect(window) {
+                awtWindow = window
+                window.minimumSize = minimum
+                onDispose {
+                    windowsFullscreen?.exit()
+                    awtWindow = null
+                }
+            }
+            LaunchedEffect(fullscreen) {
+                if (windowsFullscreen == null) return@LaunchedEffect
+                // Resize between Compose frames. A native WM_SIZE may cause a synchronous redraw.
+                withContext(Dispatchers.Swing) {
+                    if (!fullscreen) windowsFullscreen.exit()
+                    else runCatching { windowsFullscreen.enter(window) }.onFailure {
+                        windowsFullscreen.exit()
+                        System.err.println("Cannot enter fullscreen: ${it.message}")
+                        setFullscreen(false)
                     }
-                    windowState.placement = placement
-                    // Resize only once the WM has decorated the window again: while undecorated the requested size
-                    // means the client area and the title bar height still gets added on top.
-                    val i = window.insets
-                    val decorated = i.top > 0 || (previousInsets != null && i == previousInsets)
-                    if (decorated) {
-                        if (target == null || window.bounds == target) {
-                            if (++stable >= 4) {
-                                restoreTo = null
-                                return@LaunchedEffect
+                }
+            }
+            // Compose may mirror a late native resize back into windowState. Settle only explicit
+            // transitions, never a normal startup or an ordinary user resize.
+            LaunchedEffect(transition) {
+                val saved = windowed ?: return@LaunchedEffect
+                if (isLinux && fullscreen) return@LaunchedEffect
+                val request = transition
+                val target = if (fullscreen) WindowPlacement.Fullscreen else saved.placement
+                // A resize can synchronously render a Skia frame. Run between Compose frames on the EDT.
+                withContext(Dispatchers.Swing) {
+                    var stable = 0
+                    repeat(60) {
+                        if (request != transition) return@withContext
+                        if (window.placement != target) {
+                            // Compose 1.12.1 must leave Fullscreen via Floating before restoring Maximized.
+                            if (window.placement == WindowPlacement.Fullscreen) window.placement = WindowPlacement.Floating
+                            if (window.placement != target) window.placement = target
+                        }
+                        windowState.placement = target
+                        // Wait for decorations before setting the original outer rectangle.
+                        when {
+                            window.placement != target -> stable = 0
+                            !fullscreen && window.insets != saved.insets && (!isLinux || window.insets.top == 0) -> stable = 0
+                            !fullscreen && saved.bounds != null && window.bounds != saved.bounds -> {
+                                window.bounds = saved.bounds
+                                stable = 0
                             }
-                        } else {
-                            stable = 0
-                            window.bounds = target
+                            ++stable >= 4 -> {
+                                return@withContext
+                            }
                         }
-                    } else stable = 0
-                    kotlinx.coroutines.delay(50)
-                }
-                if (request == restoreRequest) restoreTo = null
-            }
-            // ponytail: on Windows a native resize can be mirrored back into the state and undo an exit (or entry),
-            // so keep re-applying the requested placement until it holds. Runs between frames, never during layout.
-            if (!isLinux) LaunchedEffect(fullscreen) {
-                var stable = 0
-                repeat(60) {
-                    val want = if (fullscreen) WindowPlacement.Fullscreen else previousPlacement
-                    if (window.placement == want && windowState.placement == want) {
-                        if (++stable >= 4) return@LaunchedEffect
-                    } else {
-                        stable = 0
-                        // Compose's own setter leaves exclusive mode once; clearing the device too crashes AWT
-                        // (realFSWindow null), so never touch fullScreenWindow directly here.
-                        // ponytail: Compose 1.12.1 cannot leave native Fullscreen straight for any other placement.
-                        // Passing through Floating is what actually exits exclusive mode on Windows; setting the
-                        // target placement directly leaves the native window fullscreen while the state already reads
-                        // the new placement, so nothing recomposes and the window never comes back.
-                        if (want != WindowPlacement.Fullscreen && window.placement == WindowPlacement.Fullscreen) {
-                            window.placement = WindowPlacement.Floating
-                        }
-                        if (window.placement != want) window.placement = want
-                        windowState.placement = want
+                        delay(50)
                     }
-                    // AWT leaves physical-pixel insets after fullscreen on HiDPI Windows; refresh the frame.
-                    if (!fullscreen) window.isResizable = window.isResizable
-                    kotlinx.coroutines.delay(50)
                 }
+                if (request == transition && !fullscreen) windowed = null
             }
-            SideEffect { awtWindow = window }
             CompositionLocalProvider(LocalCanvasActive provides (visible && !windowState.isMinimized)) {
                 UtaloomApp(vlcError, fullscreen, ::setFullscreen)
             }
         }
         if (miniVisible) Window(
             onCloseRequest = DesktopWindows::closeMini,
+            visible = !fullscreen,
             state = miniState,
             title = "Utaloom Mini player",
             icon = icon,
@@ -263,6 +258,7 @@ internal fun runApp(exitProcessOnExit: Boolean) {
         }
         if (settings.dynamicIslandEnabled && islandVisible) Window(
             onCloseRequest = DesktopWindows::closeIsland,
+            visible = !fullscreen,
             state = islandState,
             title = "Utaloom Dynamic Island",
             icon = icon,
@@ -294,6 +290,7 @@ internal fun runApp(exitProcessOnExit: Boolean) {
 }
 
 private val isLinux = System.getProperty("os.name").orEmpty().lowercase().contains("linux")
+private val isWindows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
 /** Focused-window shortcuts. System-wide shortcuts are registered separately by GlobalHotkeys. */
 private fun shortcut(e: KeyEvent): Boolean {

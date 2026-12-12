@@ -26,7 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
@@ -39,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -224,8 +225,9 @@ fun LyricsSettings() {
             title = "Romanize lyrics",
             description = "Show an offline romanized secondary line for Japanese, Korean, Chinese, Hindi, Punjabi and Cyrillic-script languages",
         ) {
-            Switch(
+            SettingsSwitch(
                 checked = s.lyricsRomanize,
+                modifier = Modifier.semantics { contentDescription = "Romanize lyrics" },
                 onCheckedChange = { enabled ->
                     Stores.settings.update { it.copy(lyricsRomanize = enabled) }
                 },
@@ -255,8 +257,9 @@ fun LyricsSettings() {
                 title = "Romanization as main line",
                 description = "Show the romanized text as the primary line and the original script as the secondary line",
             ) {
-                Switch(
+                SettingsSwitch(
                     checked = s.lyricsRomanizeAsMain,
+                    modifier = Modifier.semantics { contentDescription = "Romanization as main line" },
                     onCheckedChange = { enabled ->
                         Stores.settings.update { it.copy(lyricsRomanizeAsMain = enabled) }
                     },
@@ -267,8 +270,9 @@ fun LyricsSettings() {
                 title = "Detect Cyrillic per line",
                 description = "Detect the Cyrillic language line-by-line instead of using the whole song, for mixed-script lyrics",
             ) {
-                Switch(
+                SettingsSwitch(
                     checked = s.lyricsRomanizeCyrillicByLine,
+                    modifier = Modifier.semantics { contentDescription = "Detect Cyrillic per line" },
                     onCheckedChange = { enabled ->
                         Stores.settings.update { it.copy(lyricsRomanizeCyrillicByLine = enabled) }
                     },
@@ -280,8 +284,9 @@ fun LyricsSettings() {
             title = "Translate lyrics",
             description = "Opt-in: enable on-demand translation of lyrics using an official translation service",
         ) {
-            Switch(
+            SettingsSwitch(
                 checked = s.lyricsTranslate,
+                modifier = Modifier.semantics { contentDescription = "Translate lyrics" },
                 onCheckedChange = { enabled ->
                     Stores.settings.update { it.copy(lyricsTranslate = enabled) }
                 },

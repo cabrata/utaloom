@@ -57,7 +57,8 @@ val fetchVlc = tasks.register("fetchVlc") {
     val out = vlcBundleRoot.map { it.dir("windows") }
     onlyIf { System.getProperty("os.name").lowercase().contains("win") || project.hasProperty("bundleVlc") }
     inputs.property("canvasVideoOutput", true)
-    outputs.dir(out)
+    outputs.files(out.map { it.file("libvlc.dll") }, out.map { it.file("libvlccore.dll") })
+    outputs.dir(out.map { it.dir("plugins") })
     doLast {
         val z = zip.get().asFile
         fun sha() = MessageDigest.getInstance("SHA-256").digest(z.readBytes()).joinToString("") { b -> "%02x".format(b) }
@@ -69,6 +70,8 @@ val fetchVlc = tasks.register("fetchVlc") {
         // Canvas uses the memory video output and color converters, without native video windows.
         val skip = listOf("gui", "lua", "video_filter", "video_splitter", "visualization", "spu", "stream_out", "mux", "access_output", "control", "services_discovery", "text_renderer", "d3d9", "d3d11")
         project.sync {
+            // fetchJcef owns this sibling of the VLC plugins, including on a clean build.
+            preserve { include("jcef", "jcef/**") }
             from(zipTree(z)) {
                 include("*/libvlc.dll", "*/libvlccore.dll", "*/plugins/**")
                 skip.forEach { exclude("*/plugins/$it/**") }
@@ -116,6 +119,10 @@ tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(fe
 
 // Release version: appVersion in gradle.properties. MSI needs MAJOR.MINOR.BUILD numbers.
 val appVersion = (findProperty("appVersion") as String?)?.removePrefix("v") ?: "1.0.0"
+// Keep a running Windows copy intact when building a local update with -PversionedOutput.
+val distributionRoot = layout.buildDirectory.dir(
+    if (project.hasProperty("versionedOutput")) "compose/binaries-$appVersion" else "compose/binaries"
+)
 
 compose.desktop {
     application {
@@ -128,6 +135,7 @@ compose.desktop {
             optimize.set(false)
         }
         nativeDistributions {
+            outputBaseDir.set(distributionRoot)
             targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage, TargetFormat.Msi, TargetFormat.Exe)
             packageName = "utaloom"
             packageVersion = appVersion
@@ -157,6 +165,8 @@ compose.desktop {
 
 // deb/rpm pull libVLC from the distro repos so users never install VLC by hand.
 tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>().configureEach {
+    // Compose can otherwise reuse a stale app image when only native resources changed.
+    inputs.files(fetchVlc, fetchJcef).withPropertyName("bundledRuntimes")
     val deps = when (targetFormat) {
         TargetFormat.Deb -> "libvlc5,vlc-plugin-base"
         // ponytail: Fedora package names; openSUSE/RHEL name VLC differently, add a separate rpm when someone asks.
@@ -188,6 +198,51 @@ tasks.register<JavaExec>("playerSmoke") {
     mainClass.set("com.utaloom.PlayerSmokeKt")
     environment("XDG_DATA_HOME", layout.buildDirectory.dir("smoke-data").get().asFile.absolutePath)
     environment("APPDATA", layout.buildDirectory.dir("smoke-data").get().asFile.absolutePath)
+}
+
+// Run the fullscreen regression inside a copy of the actual Windows package. Only the
+// copy's entry point and test classpath change. The launcher, runtime, app JAR and VLC stay intact.
+if (System.getProperty("os.name").startsWith("Windows")) {
+    val testImage = layout.buildDirectory.dir("packaged-test/image")
+    val testData = layout.buildDirectory.dir("packaged-test/profile").get().asFile
+    val prepareTestImage = tasks.register<Sync>("preparePackagedTest") {
+        dependsOn("createDistributable", "testClasses")
+        from(distributionRoot.map { it.dir("main/app/utaloom") })
+        into(testImage)
+        from(sourceSets["test"].output) { into("app/test") }
+        from(configurations.testRuntimeClasspath.get().filter {
+            it.name.startsWith("junit-") || it.name.startsWith("hamcrest-")
+        }) { into("app") }
+        doLast {
+            val app = destinationDir.resolve("app")
+            for (file in listOf("libvlc.dll", "libvlccore.dll", "jcef/libcef.dll", "jcef/build_meta.json")) {
+                check(app.resolve("resources/$file").length() > 0) { "Missing Windows runtime file: $file" }
+            }
+            val config = app.resolve("utaloom.cfg")
+            val paths = listOf("test") + app.listFiles().orEmpty()
+                .filter { it.name.startsWith("junit-") || it.name.startsWith("hamcrest-") }.map { it.name }
+            val entries = paths.joinToString("\n") { "app.classpath=\$APPDIR\\$it" }
+            config.writeText(config.readText().replace("app.mainclass=com.utaloom.MainKt",
+                "app.mainclass=com.utaloom.PackagedPlayerCheck\n$entries"))
+        }
+    }
+    tasks.register<Exec>("packagedFullscreenTest") {
+        dependsOn(prepareTestImage)
+        workingDir(project.projectDir)
+        executable(testImage.get().file("utaloom.exe").asFile)
+        environment("APPDATA", testData.absolutePath)
+        environment("UTALOOM_TEST_COVER", file("src/main/resources/icon.png").absolutePath)
+        environment("UTALOOM_WM_ARTIFACTS", "")
+        doFirst {
+            testData.mkdirs()
+            testData.resolve("fullscreen.log").writeText("")
+        }
+        doLast {
+            val report = testData.resolve("fullscreen.log").readText()
+            logger.lifecycle(report)
+            check("PASS packaged player" in report)
+        }
+    }
 }
 
 tasks.register<JavaExec>("smartShuffleAcceptance") {

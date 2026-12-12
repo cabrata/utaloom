@@ -51,7 +51,7 @@ fun IntegrationSettings() {
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Show sensitive credentials", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Switch(checked = showSecrets, onCheckedChange = { showSecrets = it },
+            SettingsSwitch(checked = showSecrets, onCheckedChange = { showSecrets = it },
                 modifier = Modifier.semantics { contentDescription = "Show sensitive credentials" })
         }
 
@@ -65,7 +65,7 @@ fun IntegrationSettings() {
                 Text("Status: $lastFmStatus", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(if (lastFmPending == 0) "No pending listens" else "Pending listens: $lastFmPending", style = MaterialTheme.typography.bodySmall)
             }
-            Switch(
+            SettingsSwitch(
                 checked = s.lastFmEnabled,
                 onCheckedChange = Scrobbling::setLastFmEnabled,
                 modifier = Modifier.semantics { contentDescription = "Enable Last.fm scrobbling" }
@@ -154,7 +154,7 @@ fun IntegrationSettings() {
                 Text("Status: $listenBrainzStatus", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(if (listenBrainzPending == 0) "No pending listens" else "Pending listens: $listenBrainzPending", style = MaterialTheme.typography.bodySmall)
             }
-            Switch(
+            SettingsSwitch(
                 checked = s.listenBrainzEnabled,
                 onCheckedChange = Scrobbling::setListenBrainzEnabled,
                 modifier = Modifier.semantics { contentDescription = "Enable ListenBrainz scrobbling" }
@@ -205,7 +205,7 @@ fun IntegrationSettings() {
                 Text("Enable Discord presence", style = MaterialTheme.typography.bodyMedium)
                 Text("Status: $discordStatus", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(
+            SettingsSwitch(
                 checked = s.discordEnabled,
                 onCheckedChange = { enabled -> Stores.settings.update { it.copy(discordEnabled = enabled) } },
                 modifier = Modifier.semantics { contentDescription = "Enable Discord presence" }

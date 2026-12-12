@@ -61,9 +61,9 @@ data class DownloadStorage(
 
 object Downloads {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val http = OkHttpClient.Builder().callTimeout(2, TimeUnit.MINUTES).build()
+    private val http = OkHttpClient.Builder().followSslRedirects(false).callTimeout(2, TimeUnit.MINUTES).build()
     private val limit = Semaphore(2)
-    private class Task(val song: Song, val quality: AudioQuality) {
+    private class Task(val song: Song, val quality: String) {
         lateinit var job: Job
         var call: Call? = null
     }
@@ -112,7 +112,7 @@ object Downloads {
                         "Turn off offline mode to download music." else "Wait for download removal to finish, then retry.") }
                     return@forEach
                 }
-                val task = Task(song, AudioQuality.valueOf(normalizedDownloadQuality(Stores.settings.value.downloadQuality)))
+                val task = Task(song, normalizedDownloadQuality(Stores.settings.value.downloadQuality))
                 task.job = scope.launch(start = CoroutineStart.LAZY) {
                     try {
                         limit.withPermit {
@@ -253,15 +253,42 @@ object Downloads {
             checkCurrent(task)
             _activeDownloads.update { it + (song.id to ActiveDownload(song, queued = false)) }
         }
-        val stream = StreamResolver.resolve(song.id, task.quality, allowBoundedRange = true)
+        // A playlist cannot be saved as audio. Only direct FLAC from servers allowing downloads qualifies.
+        val preferFlac = task.quality == "HI_RES"
+        if (preferFlac) {
+            val flac = MusicAddons.resolve(song.id, Stores.settings.value.musicAddons, song.title, song.artists,
+                song.duration, atmos = false, forDownload = true, quality = StreamQuality.HI_RES)
+            if (flac != null) {
+                try {
+                    saveAudio(task, flac.url, "flac")
+                    return
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) {
+                    // An expired link or a mislabeled file can still fall back to YouTube.
+                }
+            }
+        }
         currentCoroutineContext().ensureActive()
-        val directory = Paths.downloads
+        synchronized(this) { checkCurrent(task) }
+        val quality = if (preferFlac) AudioQuality.HIGH else AudioQuality.valueOf(task.quality)
+        val stream = StreamResolver.resolve(song.id, quality, allowBoundedRange = true)
         val ext = if (stream.mimeType?.contains("mp4") == true) "m4a" else "webm"
+        saveAudio(task, stream.audioUrl, ext, stream.headers, stream.contentLengthBytes, stream.rangeChunkSizeBytes)
+    }
+
+    private suspend fun saveAudio(
+        task: Task, url: String, ext: String, headers: Map<String, String> = emptyMap(),
+        contentLength: Long? = null, rangeChunkSize: Long = 1L shl 20,
+    ) {
+        currentCoroutineContext().ensureActive()
+        val song = task.song
+        val directory = Paths.downloads
         val target = directory.resolve("${song.id}.$ext")
         // Unique partial file prevents a cancelled worker from deleting a restarted download's bytes.
         val tmp = Files.createTempFile(directory.toPath(), "${song.id}-", ".part")
-        var total = stream.contentLengthBytes?.takeIf { it > 0 }
-        val chunk = stream.rangeChunkSizeBytes.takeIf { it > 0 }?.coerceAtMost(1L shl 20) ?: (1L shl 20)
+        var total = contentLength?.takeIf { it > 0 }
+        val chunk = rangeChunkSize.takeIf { it > 0 }?.coerceAtMost(1L shl 20) ?: (1L shl 20)
         var pos = 0L
         var lastProgressAt = 0L
         try {
@@ -270,8 +297,8 @@ object Downloads {
                     currentCoroutineContext().ensureActive()
                     check(pos <= Long.MAX_VALUE - chunk) { "Download is too large" }
                     val end = minOf(pos + chunk, total ?: Long.MAX_VALUE) - 1
-                    val req = Request.Builder().url(stream.audioUrl).apply {
-                        stream.headers.forEach { (k, v) -> header(k, v) }
+                    val req = Request.Builder().url(url).apply {
+                        headers.forEach { (k, v) -> header(k, v) }
                         header("Range", "bytes=$pos-$end")
                     }.build()
                     val call = http.newCall(req)
@@ -284,7 +311,9 @@ object Downloads {
                                 total = pos
                                 return@use 0L
                             }
-                            check(response.code == 206 || (response.code == 200 && pos == 0L)) { "Invalid ranged response (${response.code})" }
+                            if (response.code != 206 && (response.code != 200 || pos != 0L)) {
+                                throw java.io.IOException("Invalid ranged response (${response.code})")
+                            }
                             val expected = if (response.code == 206) {
                                 val range = checkedDownloadRange(response.header("Content-Range"), pos, end)
                                 range.total?.let { length ->
@@ -332,6 +361,7 @@ object Downloads {
                 }
             }
             check(pos > 0 && total == pos) { "Incomplete download" }
+            if (ext == "flac" && readFlacStreamInfo(tmp.toFile()) == null) throw java.io.IOException("Invalid FLAC header")
             synchronized(this) {
                 checkCurrent(task)
                 // Never overwrite an unrelated/orphaned file; the user can remove it explicitly.

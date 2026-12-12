@@ -235,6 +235,7 @@ private class DesktopAudioEngine(
     }
 
     override val time: Long get() = player.status().time()
+    override val length: Long get() = player.status().length()
     override val isSeekable: Boolean get() = player.status().isSeekable
 
     override fun release() {

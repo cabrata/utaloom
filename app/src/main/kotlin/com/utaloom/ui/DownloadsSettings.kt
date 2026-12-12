@@ -37,7 +37,7 @@ private fun DownloadToggle(title: String, description: String, checked: Boolean,
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked, onChange, Modifier.semantics { contentDescription = title }.pointerHoverIcon(PointerIcon.Hand))
+        SettingsSwitch(checked, onChange, Modifier.semantics { contentDescription = title }.pointerHoverIcon(PointerIcon.Hand))
     }
 }
 
@@ -56,7 +56,8 @@ fun DownloadsSettings() {
     var storageError by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     val quality = normalizedDownloadQuality(settings.downloadQuality)
-    val qualityLabel = when (quality) { "AUTO" -> "Automatic"; "LOW" -> "Low"; else -> "High" }
+    val options = listOf("AUTO" to "Automatic", "HI_RES" to "Hi-Res FLAC", "HIGH" to "High", "LOW" to "Low")
+    val qualityLabel = options.first { it.first == quality }.second
 
     LaunchedEffect(library.downloaded, active.keys.toSet(), removing, refresh) {
         loading = true
@@ -81,6 +82,8 @@ fun DownloadsSettings() {
                 Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Download quality", style = MaterialTheme.typography.titleMedium)
                     Text("Applies to new downloads, independent of playback quality. Existing downloads stay unchanged.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (quality == "HI_RES") Text("Requests the best FLAC from add-ons that allow downloads. Falls back to YouTube High if unavailable. FLAC files use more storage.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             @Composable
@@ -88,7 +91,7 @@ fun DownloadsSettings() {
                 Box {
                     OutlinedButton({ qualityMenu = true }, Modifier.semantics { contentDescription = "Download quality: $qualityLabel" }.pointerHoverIcon(PointerIcon.Hand)) { Text(qualityLabel) }
                     DropdownMenu(qualityMenu, { qualityMenu = false }) {
-                        listOf("AUTO" to "Automatic", "HIGH" to "High", "LOW" to "Low").forEach { (value, label) ->
+                        options.forEach { (value, label) ->
                             DropdownMenuItem(text = { Text(label) }, onClick = {
                                 Stores.settings.update { it.copy(downloadQuality = value) }
                                 qualityMenu = false

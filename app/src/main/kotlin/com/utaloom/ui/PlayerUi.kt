@@ -1,10 +1,10 @@
 package com.utaloom.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.FlowRow
@@ -22,14 +22,14 @@ import com.utaloom.shared.lyricWordGroups
 import com.utaloom.shared.lyricItems
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import coil3.compose.AsyncImage
+import androidx.compose.ui.graphics.lerp
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -71,6 +70,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
@@ -90,7 +90,6 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -101,13 +100,13 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -136,6 +135,7 @@ import com.utaloom.playback.Downloads
 import com.utaloom.playback.Player
 import com.utaloom.playback.PlayerState
 import com.utaloom.playback.RepeatMode
+import com.utaloom.playback.normalizationLevel
 import com.utaloom.shared.Lyrics
 import com.utaloom.together.ListenTogether
 import com.utaloom.together.Role
@@ -148,62 +148,118 @@ import kotlinx.coroutines.withContext
 @Composable
 private fun isGuest(): Boolean = ListenTogether.state.collectAsState().value.role == Role.GUEST
 
-/** Seek slider that only commits on release so dragging doesn't spam seeks. */
+/** Keep frequent VLC position samples local to the timeline and lyrics. */
 @Composable
-internal fun SeekBar(s: PlayerState, enabled: Boolean, modifier: Modifier = Modifier, compact: Boolean = false, expanded: Boolean = false) {
+internal fun playerControls(): PlayerState {
+    val live by Player.state.collectAsState()
+    return remember {
+        derivedStateOf(structuralEqualityPolicy()) {
+            live.copy(positionMs = 0L, positionSampledAtNanos = 0L, positionRevision = 0L)
+        }
+    }.value
+}
+
+/** Commit the seek on release. */
+@Composable
+internal fun SeekBar(enabled: Boolean, modifier: Modifier = Modifier, compact: Boolean = false, expanded: Boolean = false, showQuality: Boolean = true) {
+    val s by Player.state.collectAsState()
     var dragging by remember(s.current?.id) { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     val dur = s.durationMs.coerceAtLeast(1)
     val value = if (dragging) dragValue else (s.positionMs.toFloat() / dur).coerceIn(0f, 1f)
+    val canSeek = enabled && s.current != null && s.durationMs > 0
+    val change: (Float) -> Unit = { dragging = true; dragValue = it }
+    val commit: () -> Unit = {
+        if (dragging && canSeek && !Player.remoteControlled) Player.seekTo((dragValue * dur).toLong())
+        dragging = false
+    }
+    val timeStyle = if (isUtaloomGlass) MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+        else MaterialTheme.typography.labelSmall
+    val timeInk = MaterialTheme.colorScheme.onSurfaceVariant
+    val elapsed = formatTime(if (dragging) (dragValue * dur).toLong() else s.positionMs)
+    val duration = formatTime(s.durationMs)
+    if (isUtaloomGlass && !expanded && !showQuality && !compact) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(elapsed, style = timeStyle, color = timeInk, maxLines = 1)
+            GlassPlayerSlider(value, change, "Playback position", Modifier.weight(1f).height(24.dp),
+                enabled = canSeek, onValueChangeFinished = commit, accent = true)
+            Text(duration, style = timeStyle, color = timeInk, maxLines = 1)
+        }
+        return
+    }
     Column(modifier) {
-        if (expanded) PlayerProgressSlider(
+        if (expanded || isUtaloomGlass) PlayerProgressSlider(
             value = value,
-            onValueChange = { dragging = true; dragValue = it },
-            onValueChangeFinished = { if (enabled && !Player.remoteControlled) Player.seekTo((dragValue * dur).toLong()); dragging = false },
-            enabled = enabled && s.current != null && s.durationMs > 0,
+            onValueChange = change,
+            onValueChangeFinished = commit,
+            enabled = canSeek,
             glass = isUtaloomGlass,
+            bar = !expanded,
         ) else Slider(
             value = value,
-            onValueChange = { dragging = true; dragValue = it },
-            onValueChangeFinished = { if (enabled && !Player.remoteControlled) Player.seekTo((dragValue * dur).toLong()); dragging = false },
-            enabled = enabled && s.current != null && s.durationMs > 0,
+            onValueChange = change,
+            onValueChangeFinished = commit,
+            enabled = canSeek,
             modifier = Modifier.height(if (compact) 48.dp else 24.dp).semantics { contentDescription = "Playback position" },
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(formatTime(if (dragging) (dragValue * dur).toLong() else s.positionMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.weight(1f))
-            AudioQualityButton(s)
-            Spacer(Modifier.weight(1f))
-            Text(formatTime(s.durationMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(elapsed, style = timeStyle, color = timeInk, maxLines = 1)
+            BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                if (showQuality) AudioQualityButton(s, compact = !expanded, iconOnly = maxWidth < 126.dp * LocalDensity.current.fontScale)
+            }
+            Text(duration, style = timeStyle, color = timeInk, maxLines = 1)
         }
     }
 }
 
 @Composable
-private fun Transport(s: PlayerState, guest: Boolean, big: Boolean, compact: Boolean = false) {
-    val size = if (big) 64.dp else 44.dp
+private fun Transport(s: PlayerState, guest: Boolean, big: Boolean, compact: Boolean = false, modes: Boolean = true) {
+    val size = if (big) 64.dp else 48.dp
+    val playInteraction = rememberControlInteraction()
     Row(
         modifier = if (compact) Modifier.fillMaxWidth() else Modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (compact) Arrangement.SpaceBetween else Arrangement.spacedBy(if (big) 12.dp else 4.dp),
     ) {
-        IconButton(Player::toggleShuffle, enabled = !guest) {
-            Icon(Icons.Default.Shuffle, "Shuffle", tint = if (s.shuffle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (isUtaloomGlass) {
+            if (modes) GlassPlayerButton(Icons.Default.Shuffle, "Shuffle", enabled = !guest,
+                active = s.shuffle, diameter = 44.dp, iconSize = 21.dp, onClick = Player::toggleShuffle)
+            GlassTransportButtons(s, guest, diameter = 44.dp)
+            if (modes) GlassPlayerButton(if (s.repeat == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                "Repeat: ${s.repeat.name.lowercase()}", enabled = !guest, active = s.repeat != RepeatMode.OFF,
+                diameter = 44.dp, iconSize = 21.dp, onClick = Player::cycleRepeat)
+            return@Row
         }
-        IconButton(Player::previous, enabled = !guest && s.current != null) { Icon(Icons.Default.SkipPrevious, "Previous") }
-        FilledIconButton(Player::playPause, Modifier.size(size), enabled = !guest && s.current != null) {
+        if (modes) {
+            val interaction = rememberControlInteraction()
+            IconButton(Player::toggleShuffle, Modifier.desktopControl(interaction, enabled = !guest),
+                interactionSource = interaction, enabled = !guest) {
+                Icon(Icons.Default.Shuffle, "Shuffle", tint = if (s.shuffle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        val previousInteraction = rememberControlInteraction()
+        IconButton(Player::previous, Modifier.desktopControl(previousInteraction, enabled = !guest && s.current != null),
+            interactionSource = previousInteraction, enabled = !guest && s.current != null) { Icon(Icons.Default.SkipPrevious, "Previous") }
+        FilledIconButton(Player::playPause, Modifier.size(size).desktopControl(playInteraction, CircleShape,
+            enabled = !guest && s.current != null), enabled = !guest && s.current != null, interactionSource = playInteraction) {
             when {
                 s.isBuffering -> CircularProgressIndicator(Modifier.size(size / 2), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                 s.isPlaying -> Icon(Icons.Default.Pause, "Pause", Modifier.size(size / 2))
                 else -> Icon(Icons.Default.PlayArrow, "Play", Modifier.size(size / 2))
             }
         }
-        IconButton({ Player.next() }, enabled = !guest && s.hasNext) { Icon(Icons.Default.SkipNext, "Next") }
-        IconButton(Player::cycleRepeat, enabled = !guest) {
-            Icon(
-                if (s.repeat == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat, "Repeat: ${s.repeat.name.lowercase()}",
-                tint = if (s.repeat != RepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        val nextInteraction = rememberControlInteraction()
+        IconButton({ Player.next() }, Modifier.desktopControl(nextInteraction, enabled = !guest && s.hasNext),
+            interactionSource = nextInteraction, enabled = !guest && s.hasNext) { Icon(Icons.Default.SkipNext, "Next") }
+        if (modes) {
+            val interaction = rememberControlInteraction()
+            IconButton(Player::cycleRepeat, Modifier.desktopControl(interaction, enabled = !guest),
+                interactionSource = interaction, enabled = !guest) {
+                Icon(
+                    if (s.repeat == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat, "Repeat: ${s.repeat.name.lowercase()}",
+                    tint = if (s.repeat != RepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -212,7 +268,13 @@ private fun Transport(s: PlayerState, guest: Boolean, big: Boolean, compact: Boo
 internal fun LikeButton(song: Song, tint: Color? = null) {
     val lib by Stores.library.state.collectAsState()
     val liked = lib.liked.any { it.id == song.id }
-    IconButton({ Library.toggleLike(song) }, Modifier.size(48.dp)) {
+    if (isUtaloomGlass && tint == null) {
+        GlassPlayerButton(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+            if (liked) "Unlike" else "Like", active = liked, iconSize = 22.dp) { Library.toggleLike(song) }
+        return
+    }
+    val interaction = rememberControlInteraction()
+    IconButton({ Library.toggleLike(song) }, Modifier.size(48.dp).desktopControl(interaction), interactionSource = interaction) {
         Icon(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (liked) "Unlike" else "Like",
             tint = tint ?: if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -238,29 +300,60 @@ internal fun DownloadButton(song: Song) {
 }
 
 @Composable
-internal fun AudioQualityButton(s: PlayerState) {
+internal fun AudioQualityButton(s: PlayerState, compact: Boolean = false, iconOnly: Boolean = false) {
     val settings by Stores.settings.state.collectAsState()
-    var open by remember { mutableStateOf(false) }
-    if (open) AudioPipelineDialog(s.audioQuality, { open = false }, loading = s.isBuffering, error = s.error,
-        outputName = s.audioOutput.name, speed = s.speed, pitch = s.pitch, equalizerEnabled = settings.equalizerEnabled, normalizationEnabled = settings.normalizeVolume)
-    TextButton({ open = true }, Modifier.widthIn(max = 180.dp).heightIn(min = 24.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-        Text(s.audioQuality?.label ?: s.addonSource ?: "Audio details", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    var open by remember(s.current?.id) { mutableStateOf(false) }
+    if (open) {
+        val room by ListenTogether.state.collectAsState()
+        val library by Stores.library.state.collectAsState()
+        val canReload = !settings.offlineMode && room.role == Role.NONE && s.current?.id?.let { it !in library.downloaded } == true
+        AudioPipelineDialog(s.audioQuality, { open = false }, loading = s.isBuffering, error = s.error,
+            outputName = s.audioOutput.name, speed = s.speed, pitch = s.pitch, equalizerEnabled = settings.equalizerEnabled,
+            normalization = settings.normalizationLevel,
+            onNormalize = { enabled -> Stores.settings.update { it.copy(normalizeVolume = enabled) } },
+            onReload = if (canReload) Player::reloadStream else null,
+            preferences = { StreamingPreferences(settings) }, upgrading = s.isUpgrading)
+    }
+    val badge = s.audioQuality?.badge ?: if (s.isBuffering) "Loading audio…" else "Audio details"
+    val interaction = rememberControlInteraction()
+    val glass = isUtaloomGlass
+    TextButton({ open = true }, Modifier.widthIn(min = 44.dp, max = if (glass && iconOnly) 44.dp else if (compact) 180.dp else 240.dp)
+        .height(44.dp).desktopControl(interaction, if (glass) GlassCapsuleShape else GlassButtonShape)
+        .semantics { contentDescription = "Audio quality: ${s.audioQuality?.label ?: badge}" },
+        interactionSource = interaction, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+        Icon(Icons.Default.GraphicEq, null, Modifier.size(16.dp))
+        if (!iconOnly) {
+            Spacer(Modifier.width(4.dp))
+            Text(badge, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
 @Composable
-private fun VolumeControl(s: PlayerState) {
+private fun VolumeControl(s: PlayerState, showSlider: Boolean = true) {
     var output by remember { mutableStateOf(false) }
     if (output) AudioOutputDialog(Player::audioOutputs, Player::selectAudioOutputDevice, { output = false })
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton({ output = true }) {
+        if (isUtaloomGlass) {
+            val headphones = listOf("headphone", "headset", "earbud").any { s.audioOutput.name.contains(it, ignoreCase = true) }
+            GlassPlayerButton(if (headphones) Icons.Default.Headphones else Icons.Default.Speaker,
+                "Audio output: ${s.audioOutput.name}", diameter = 44.dp, iconSize = 21.dp) { output = true }
+            GlassPlayerButton(if (s.muted || s.volume == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                if (s.muted) "Unmute" else "Mute", diameter = 44.dp, iconSize = 22.dp, onClick = Player::toggleMute)
+            if (showSlider) GlassPlayerSlider(if (s.muted) 0f else s.volume / 100f,
+                { Player.setVolume((it * 100).toInt()) }, "Playback volume", Modifier.width(88.dp))
+            return@Row
+        }
+        val outputInteraction = rememberControlInteraction()
+        IconButton({ output = true }, Modifier.desktopControl(outputInteraction), interactionSource = outputInteraction) {
             val headphones = listOf("headphone", "headset", "earbud").any { s.audioOutput.name.contains(it, ignoreCase = true) }
             Icon(if (headphones) Icons.Default.Headphones else Icons.Default.Speaker, "Audio output: ${s.audioOutput.name}")
         }
-        IconButton(Player::toggleMute) {
+        val muteInteraction = rememberControlInteraction()
+        IconButton(Player::toggleMute, Modifier.desktopControl(muteInteraction), interactionSource = muteInteraction) {
             Icon(if (s.muted || s.volume == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, if (s.muted) "Unmute" else "Mute")
         }
-        Slider(
+        if (showSlider) Slider(
             value = if (s.muted) 0f else s.volume / 100f,
             onValueChange = { Player.setVolume((it * 100).toInt()) },
             modifier = Modifier.width(88.dp).height(24.dp).semantics { contentDescription = "Playback volume" },
@@ -281,8 +374,14 @@ internal fun SleepTimerButton(s: PlayerState, guest: Boolean, showRemaining: Boo
     }
     val active = s.sleepTimerEndsAt != null || s.sleepTimerWaitingForTrackEnd
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton({ open = true }, enabled = !guest || active, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Default.Bedtime, "Sleep timer", tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (isUtaloomGlass) {
+            GlassPlayerButton(Icons.Default.Bedtime, "Sleep timer", enabled = !guest || active, active = active) { open = true }
+        } else {
+            val interaction = rememberControlInteraction()
+            IconButton({ open = true }, enabled = !guest || active,
+                modifier = Modifier.size(48.dp).desktopControl(interaction, enabled = !guest || active), interactionSource = interaction) {
+                Icon(Icons.Default.Bedtime, "Sleep timer", tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         if (showRemaining) {
             if (s.sleepTimerWaitingForTrackEnd) Text("After this song", style = MaterialTheme.typography.labelSmall)
@@ -330,6 +429,64 @@ internal fun GuestBadge() = Row(verticalAlignment = Alignment.CenterVertically, 
     Text("Host controls playback", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
 }
 
+/** One low floating dock. Transport stays left and the scrubber gets the remaining width. */
+@Composable
+private fun GlassPlaybackDock(
+    s: PlayerState, guest: Boolean, activePage: PlayerPage,
+    onOpenFull: () -> Unit, onOpenQueue: () -> Unit, onOpenLyrics: () -> Unit,
+    onFullscreen: () -> Unit, onOpenMini: () -> Unit,
+) {
+    val song = s.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = maxWidth
+        val narrow = width < 840.dp
+        val gutter = if (narrow) 10.dp else 16.dp
+        Row(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(gutter), verticalAlignment = Alignment.CenterVertically) {
+            Transport(s, guest, big = false, modes = width >= 760.dp)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Column(Modifier.widthIn(max = 820.dp).fillMaxWidth()) {
+                    val interaction = rememberControlInteraction()
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(GlassButtonShape)
+                            .clickable(enabled = song != null, interactionSource = interaction,
+                                role = SemanticRole.Button, onClickLabel = "Open player",
+                                indication = androidx.compose.foundation.LocalIndication.current, onClick = onOpenFull)
+                            .desktopControl(interaction, enabled = song != null)
+                            .semantics { contentDescription = "Open player" }.padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    ) {
+                        Thumb(song?.thumbnail, 40.dp, RoundedCornerShape(8.dp))
+                        Column(Modifier.weight(1f, fill = false)) {
+                            Text(song?.title ?: "Nothing playing", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium)
+                            if (guest) GuestBadge()
+                            else if (!song?.artistText.isNullOrBlank()) Text(song.artistText, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    SeekBar(enabled = !guest, Modifier.fillMaxWidth(), showQuality = false)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (width >= 1060.dp && song != null) LikeButton(song)
+                AudioQualityButton(s, compact = true, iconOnly = true)
+                if (width >= 650.dp) GlassPlayerButton(Icons.Default.Lyrics, "Lyrics",
+                    enabled = song != null, active = activePage == PlayerPage.LYRICS,
+                    diameter = 44.dp, iconSize = 22.dp, onClick = onOpenLyrics)
+                GlassPlayerButton(Icons.AutoMirrored.Filled.QueueMusic, "Queue",
+                    active = activePage == PlayerPage.QUEUE, diameter = 44.dp, iconSize = 22.dp, onClick = onOpenQueue)
+                if (width >= 1060.dp) VolumeControl(s, showSlider = width >= 1280.dp)
+                if (width >= 1180.dp) GlassPlayerButton(Icons.Default.PictureInPictureAlt, "Mini player",
+                    diameter = 44.dp, iconSize = 22.dp, onClick = onOpenMini)
+                FullscreenButton(false, onFullscreen)
+            }
+        }
+    }
+}
+
 /** Bottom mini player. */
 @Composable
 fun PlayerBar(
@@ -338,11 +495,14 @@ fun PlayerBar(
     onOpenLyrics: () -> Unit,
     onFullscreen: () -> Unit,
     onOpenMini: () -> Unit = { com.utaloom.platform.DesktopWindows.showMini() },
+    short: Boolean = false,
+    activePage: PlayerPage = PlayerPage.NOW_PLAYING,
 ) {
-    val s by Player.state.collectAsState()
+    val s = playerControls()
     val guest = isGuest()
     val song = s.current
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
+    val glass = isUtaloomGlass
+    val bar: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth()) {
             s.error?.let { err ->
                 Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -350,33 +510,75 @@ fun PlayerBar(
                     TextButton(Player::clearError) { Text("Dismiss") }
                 }
             }
-            Row(Modifier.fillMaxWidth().height(88.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(enabled = song != null, onClick = onOpenFull).padding(6.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Thumb(song?.thumbnail, 56.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(song?.title ?: "Nothing playing", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                        Text(song?.artistText.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (guest) GuestBadge()
+            if (glass) {
+                GlassPlaybackDock(s, guest, activePage, onOpenFull, onOpenQueue, onOpenLyrics, onFullscreen, onOpenMini)
+            } else BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val width = maxWidth
+                val inline = short || width < 900.dp
+                val roomy = width >= 1060.dp
+                val large = !inline && width >= 1440.dp
+                val coverSize = if (inline) 46.dp else (width * 0.052f).coerceIn(52.dp, 78.dp)
+                val inset = (width * 0.014f).coerceIn(8.dp, 32.dp)
+                Row(Modifier.fillMaxWidth().heightIn(min = if (inline) 80.dp else 104.dp).padding(horizontal = inset, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    val identityInteraction = rememberControlInteraction()
+                    Row(
+                        Modifier.width(width * if (inline) 0.265f else 0.28f).clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = song != null, interactionSource = identityInteraction,
+                                role = SemanticRole.Button, onClickLabel = "Open player",
+                                indication = androidx.compose.foundation.LocalIndication.current, onClick = onOpenFull)
+                            .desktopControl(identityInteraction, enabled = song != null)
+                            .semantics { contentDescription = "Open player" }.padding(6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Thumb(song?.thumbnail, coverSize)
+                        Column(Modifier.weight(1f)) {
+                            Text(song?.title ?: "Nothing playing", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = if (large) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
+                            Text(song?.artistText.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = if (inline) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (guest) GuestBadge()
+                        }
+                        if (roomy && song != null) LikeButton(song)
                     }
-                    if (song != null) LikeButton(song)
-                }
-                Column(Modifier.weight(1.4f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Transport(s, guest, big = false)
-                    SeekBar(s, enabled = !guest, Modifier.widthIn(max = 560.dp))
-                }
-                Row(horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onOpenLyrics, enabled = song != null) { Icon(Icons.Default.Lyrics, "Lyrics") }
-                    IconButton(onOpenQueue) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue") }
-                    VolumeControl(s)
-                    IconButton(onOpenMini) { Icon(Icons.Default.PictureInPictureAlt, "Mini player") }
-                    FullscreenButton(false, onFullscreen)
+                    if (inline) {
+                        Transport(s, guest, big = false, modes = roomy)
+                        SeekBar(enabled = !guest, Modifier.weight(1f).padding(horizontal = 10.dp))
+                    } else {
+                        Column(Modifier.weight(1f).padding(horizontal = inset), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Transport(s, guest, big = false)
+                            SeekBar(enabled = !guest, Modifier.fillMaxWidth())
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        if (width >= 650.dp) {
+                            val interaction = rememberControlInteraction()
+                            IconButton(onOpenLyrics, Modifier.desktopControl(interaction, enabled = song != null),
+                                enabled = song != null, interactionSource = interaction) { Icon(Icons.Default.Lyrics, "Lyrics") }
+                        }
+                        val queueInteraction = rememberControlInteraction()
+                        IconButton(onOpenQueue, Modifier.desktopControl(queueInteraction), interactionSource = queueInteraction) {
+                            Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue")
+                        }
+                        if (width >= 1060.dp) VolumeControl(s, showSlider = width >= 1280.dp)
+                        if (width >= 1180.dp) {
+                            val interaction = rememberControlInteraction()
+                            IconButton(onOpenMini, Modifier.desktopControl(interaction), interactionSource = interaction) {
+                                Icon(Icons.Default.PictureInPictureAlt, "Mini player")
+                            }
+                        }
+                        FullscreenButton(false, onFullscreen)
+                    }
                 }
             }
         }
     }
+    if (glass) {
+        GlassChrome(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (short) 6.dp else 10.dp),
+            shape = GlassCapsuleShape) { bar() }
+    } else Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp, content = bar)
 }
 
 /** Title and transport keep separate keyboard/accessibility actions, like Android's mini player. */
@@ -384,13 +586,19 @@ fun PlayerBar(
 fun CompactPlayer(onOpenFull: () -> Unit) = AndroidCompactPlayer(onOpenFull)
 
 @Composable
-fun MobilePlayerBar(onOpenFull: () -> Unit) = CompactPlayer(onOpenFull)
+fun MobilePlayerBar(onOpenFull: () -> Unit, onFullscreen: (() -> Unit)? = null) = AndroidCompactPlayer(onOpenFull, onFullscreen)
 
 enum class PlayerPage { NOW_PLAYING, LYRICS, QUEUE }
 
 @Composable
 internal fun FullscreenButton(fullscreen: Boolean, onClick: () -> Unit) {
-    IconButton(onClick) {
+    if (isUtaloomGlass) {
+        GlassPlayerButton(if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+            if (fullscreen) "Exit full screen (Esc)" else "Full screen (F11)", diameter = 44.dp, onClick = onClick)
+        return
+    }
+    val interaction = rememberControlInteraction()
+    IconButton(onClick, Modifier.size(48.dp).desktopControl(interaction, CircleShape), interactionSource = interaction) {
         Icon(if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
             if (fullscreen) "Exit full screen (Esc)" else "Full screen (F11)")
     }
@@ -439,7 +647,7 @@ private fun MobileFullPlayer(onClose: () -> Unit, initialPage: PlayerPage, fulls
                                 }
                                 s.current?.let { LikeButton(it) }
                             }
-                            SeekBar(s, enabled = !guest, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), compact = true)
+                    SeekBar(enabled = !guest, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), compact = true)
                             Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) { Transport(s, guest, big = true, compact = true) }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                 s.current?.let { DownloadButton(it) }
@@ -457,14 +665,24 @@ private fun MobileFullPlayer(onClose: () -> Unit, initialPage: PlayerPage, fulls
 
 /** Expanded player uses Android hierarchy at every breakpoint; wide screens only add a reading column. */
 @Composable
-fun FullPlayer(onClose: () -> Unit, fullscreen: Boolean, onToggleFullscreen: () -> Unit, compact: Boolean = false, initialPage: PlayerPage = PlayerPage.NOW_PLAYING) {
-    AndroidFullPlayer(onClose, fullscreen, onToggleFullscreen, compact, initialPage)
+fun FullPlayer(
+    onClose: () -> Unit,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    compact: Boolean = false,
+    initialPage: PlayerPage = PlayerPage.NOW_PLAYING,
+    expanded: Boolean = true,
+) {
+    if (!expanded && !fullscreen) return
+    // F11 changes the bounds of the existing window. Keep its player page and controls in place.
+    val page = rememberSaveable(initialPage) { mutableStateOf(initialPage) }
+    AndroidFullPlayer(onClose, fullscreen, onToggleFullscreen, compact, page)
 }
 
 /** Current queue with click-to-play, reorder and remove (host / solo only). */
 @Composable
 fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
-    val s by Player.state.collectAsState()
+    val s = playerControls()
     val guest = isGuest()
     val list = rememberLazyListState()
     var saveQueue by remember { mutableStateOf<List<Song>?>(null) }
@@ -473,7 +691,21 @@ fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
     }
     LaunchedEffect(s.index) { if (s.index > 0) list.animateScrollToItem((s.index - 1).coerceAtLeast(0)) }
     Column(modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (isUtaloomGlass) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(s.queueTitle ?: "Queue", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (s.queue.size == 1) "1 song" else "${s.queue.size} songs",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (s.queue.isNotEmpty()) GlassPlayerPair(
+                    first = { QueueAction("Save") { saveQueue = s.queue.toList() } },
+                    second = if (guest || s.queue.size <= 1) null else ({ QueueAction("Clear", Player::clearQueue) }),
+                )
+            }
+        } else Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(s.queueTitle ?: "Queue", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${s.queue.size} songs", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (s.queue.isNotEmpty()) TextButton({ saveQueue = s.queue.toList() }) { Text("Save") }
@@ -505,6 +737,15 @@ fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
 }
 
 @Composable
+private fun QueueAction(label: String, onClick: () -> Unit) {
+    val interaction = rememberControlInteraction()
+    TextButton(onClick, Modifier.height(44.dp).desktopControl(interaction, GlassCapsuleShape),
+        interactionSource = interaction, shape = GlassCapsuleShape, contentPadding = PaddingValues(horizontal = 10.dp)) {
+        Text(label, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
 private fun SaveQueueDialog(songs: List<Song>, initialName: String, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf(initialName.take(200)) }
     val error = playlistNameError(name)
@@ -512,6 +753,7 @@ private fun SaveQueueDialog(songs: List<Song>, initialName: String, onDismiss: (
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Save ${songs.distinctBy { it.id }.size} songs in their displayed order. Playback stays unchanged.")
             androidx.compose.material3.OutlinedTextField(name, { name = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("Playlist name") }, singleLine = true,
+                shape = if (isUtaloomGlass) GlassButtonShape else androidx.compose.material3.OutlinedTextFieldDefaults.shape,
                 isError = name.isNotEmpty() && error != null, supportingText = { Text(error ?: "${name.trim().length}/200") })
         }
     }, confirmButton = { TextButton({
@@ -527,6 +769,7 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
     val s by Player.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
     val guest = isGuest()
+    val glass = isUtaloomGlass
     val library by Stores.library.state.collectAsState()
     val song = s.current ?: return EmptyBox("Nothing playing", Icons.Default.Lyrics)
     val lyricOffset = library.lyricsOffsets[song.id]?.coerceIn(-9999, 9999) ?: 0L
@@ -548,15 +791,23 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
     val ly = result.getOrNull()
     if (ly == null) {
         return VScrollBox(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (glass) 8.dp else 0.dp)) {
+                if (glass) Icon(Icons.Default.Lyrics, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(result.exceptionOrNull()?.message?.let { "Couldn't load lyrics: $it" } ?: "No lyrics found", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton({ LyricsRepository.invalidate(song.id); reload++ }) { Text("Retry") }
+                val retry = rememberControlInteraction()
+                TextButton({ LyricsRepository.invalidate(song.id); reload++ },
+                    if (glass) Modifier.heightIn(min = 44.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), GlassCapsuleShape)
+                        .desktopControl(retry, GlassCapsuleShape) else Modifier, interactionSource = retry) {
+                    Text("Retry", color = if (glass) MaterialTheme.colorScheme.onSurface else LocalContentColor.current)
+                }
             }
         }
     }
     if (shareDialog) LyricsShareDialog(song, ly) { shareDialog = false }
     val fontSize = settings.lyricsTextSize.sp
-    val style = LyricStyle.copy(fontSize = fontSize, lineHeight = fontSize * 1.3f)
+    val style = LyricStyle.copy(fontSize = fontSize, lineHeight = fontSize * 1.3f,
+        letterSpacing = if (glass) (-0.3).sp else LyricStyle.letterSpacing)
     val romanizedLines by produceState<List<String?>?>(
         initialValue = null,
         ly,
@@ -636,7 +887,7 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
         if (activeError != null) {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(8.dp),
+                shape = if (glass) GlassButtonShape else RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             ) {
                 Row(
@@ -689,7 +940,7 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
             val hover = remember { MutableInteractionSource() }
             val hovered by hover.collectIsHoveredAsState()
             LaunchedEffect(song.id, current) { list.animateScrollToItem(current.coerceAtLeast(0)) }
-            BoxWithConstraints(Modifier.weight(1f).hoverable(hover)) {
+            BoxWithConstraints(Modifier.weight(1f).then(if (glass) Modifier else Modifier.hoverable(hover))) {
                 VScrollColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = maxHeight * 0.25f, bottom = maxHeight * 0.7f),
                     // Fade the lyrics, not the scrollbar.
                     contentModifier = Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
@@ -713,6 +964,7 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                                 line, active, distance = if (current < 0) i + 1 else abs(i - current), pos = if (active) pos else 0L,
                                 style = if (line.background) style.copy(fontSize = fontSize * 0.7f, lineHeight = fontSize * 0.9f, fontStyle = FontStyle.Italic) else style,
                                 sharp = hovered || compact,
+                                compact = compact,
                                 romanized = romanizedLines?.getOrNull(item.line),
                                 translated = translatedLines?.getOrNull(item.line),
                                 romanizeAsMain = settings.lyricsRomanizeAsMain,
@@ -729,7 +981,7 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text("Source: ${ly.provider}", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 TextButton({ shareDialog = true }) { Text("Share", style = MaterialTheme.typography.labelSmall) }
                 if (ly.synced) TextButton({ offsetDialog = true }) { Text("Timing", style = MaterialTheme.typography.labelSmall) }
                 if (isTranslating) {
@@ -770,17 +1022,41 @@ private fun LyricRow(
     pos: Long,
     style: TextStyle,
     sharp: Boolean,
+    compact: Boolean,
     romanized: String? = null,
     translated: String? = null,
     romanizeAsMain: Boolean = false,
     onClick: (() -> Unit)?,
 ) {
-    val color = MaterialTheme.colorScheme.onSurface
-    val d = distance.coerceAtMost(4)
+    val glass = isUtaloomGlass
+    val colors = MaterialTheme.colorScheme
+    val interaction = rememberControlInteraction()
+    val rowHovered by interaction.collectIsHoveredAsState()
+    val rowFocused by interaction.collectIsFocusedAsState()
+    val reviewing = rowHovered || rowFocused
+    val d = distance.coerceIn(1, 4)
     val motion = spring<Float>(dampingRatio = 0.8f, stiffness = 120f)
     val scale by animateFloatAsState(if (active) 1f else 0.94f, motion)
-    val alpha by animateFloatAsState(if (active) 1f else if (sharp) 0.5f else 0.42f - d * 0.05f, motion)
-    val blur by animateDpAsState(if (active || sharp) 0.dp else (d * 1.2f).dp, spring(stiffness = 120f))
+    val color by animateColorAsState(
+        if (glass && !active) lerp(colors.onSurfaceVariant, colors.primary, 0.42f) else colors.onSurface,
+        label = "Lyric color",
+    )
+    val alpha by animateFloatAsState(when {
+        active -> 1f
+        glass && reviewing -> 0.88f
+        glass -> 0.73f - d * 0.045f
+        sharp -> 0.5f
+        else -> 0.42f - distance.coerceAtMost(4) * 0.05f
+    }, motion)
+    // Glass: soften only inactive lines, less on a narrow panel. Hover/focus clears just that row.
+    val blur by animateDpAsState(when {
+        active -> 0.dp
+        glass && reviewing -> 0.dp
+        glass && compact -> (0.4f + d * 0.20f).dp
+        glass -> (0.7f + d * 0.35f).dp
+        sharp -> 0.dp
+        else -> (distance.coerceAtMost(4) * 1.2f).dp
+    }, spring(stiffness = 120f))
     val rtl = isRtlLyric(line.text)
     // Duet placement takes priority; untagged RTL lines align with their reading direction.
     val (align, textAlign, originX) = when (line.agent) {
@@ -795,7 +1071,10 @@ private fun LyricRow(
     val subText = if (asMain) line.text else romanized
     Column(
         Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null && glass) Modifier.desktopControl(interaction).clickable(
+                interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current,
+                onClickLabel = "Play from this lyric", role = SemanticRole.Button, onClick = onClick,
+            ) else if (onClick != null) Modifier.clickable(onClick = onClick) else if (glass) Modifier.hoverable(interaction) else Modifier)
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale; this.alpha = alpha; transformOrigin = TransformOrigin(originX, 0.5f) }
             .blur(blur, BlurredEdgeTreatment.Unbounded)
@@ -818,7 +1097,7 @@ private fun LyricRow(
             Text(
                 subText,
                 style = style.copy(fontSize = style.fontSize * 0.65f, lineHeight = style.lineHeight * 0.65f, fontWeight = FontWeight.Normal),
-                color = color.copy(alpha = if (active) 0.80f else 0.60f),
+                color = if (glass) MaterialTheme.colorScheme.onSurfaceVariant else color.copy(alpha = if (active) 0.80f else 0.60f),
                 textAlign = textAlign,
             )
         }
@@ -827,7 +1106,7 @@ private fun LyricRow(
             Text(
                 translated,
                 style = style.copy(fontSize = style.fontSize * 0.65f, lineHeight = style.lineHeight * 0.65f, fontWeight = FontWeight.Normal, fontStyle = FontStyle.Italic),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = if (active) 0.95f else 0.70f),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = if (glass) 1f else if (active) 0.95f else 0.70f),
                 textAlign = textAlign,
             )
         }

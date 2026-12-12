@@ -12,7 +12,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -76,7 +75,7 @@ fun AccountSyncSettings() {
                 Text("Off by default. When enabled, each new like or unlike is saved locally first, then sent to this account. Existing likes are not uploaded. Turning this on does not retry pending changes.",
                     style = MaterialTheme.typography.bodySmall)
             }
-            Switch(settings.syncAccountLikes, onCheckedChange = null, enabled = connected || settings.syncAccountLikes)
+            SettingsSwitch(settings.syncAccountLikes, onCheckedChange = null, enabled = connected || settings.syncAccountLikes)
         }
         if (sync.pending > 0) Text("${sync.pending} pending like changes for this login. Retained on this device until sent; never retried just because you sign in.", style = MaterialTheme.typography.bodySmall)
         if (sync.otherAccountPending > 0) Text("${sync.otherAccountPending} pending changes belong to another login and will not be sent to this account. Updating a login cookie starts a separate queue.", style = MaterialTheme.typography.bodySmall)

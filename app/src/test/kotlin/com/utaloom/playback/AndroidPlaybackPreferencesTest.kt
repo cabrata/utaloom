@@ -193,7 +193,7 @@ class AndroidPlaybackPreferencesTest {
         val savedVolume = Stores.settings.value.volume
         state().value = Player.state.value.copy(sleepTimerEndsAt = 1)
         assertEquals(false, invoke("updateSleepTimer", 2_500L))
-        assertEquals(40, engine.level)
+        assertEquals(0.5, Math.pow(engine.level / 80.0, 3.0), 0.02)
         assertEquals(80, Player.state.value.volume)
         assertEquals(savedVolume, Stores.settings.value.volume)
         assertEquals(true, invoke("updateSleepTimer", 0L))
@@ -263,7 +263,6 @@ class AndroidPlaybackPreferencesTest {
         val engine = RecordingEngine()
         setField("mp", engine)
         setField("playWhenReady", true)
-        setField("gain", 1.0)
         setField("sleepGain", 1.0)
         setField("sleepDeadlineNanos", null)
         state().value = PlayerState(queue = songs, index = 0, isPlaying = true, positionMs = 9_500,
@@ -293,7 +292,7 @@ class AndroidPlaybackPreferencesTest {
         }.toTypedArray())
         val preparedType = Player::class.java.declaredClasses.single { it.simpleName == "PreparedTrack" }
         val prepared = preparedType.declaredConstructors.single { !it.isSynthetic }.apply { isAccessible = true }
-            .newInstance(songs[1], 1, engine, (field("generation") as AtomicLong).get(), media)
+            .newInstance(songs[1], 1, engine, (field("generation") as AtomicLong).get(), media, PlaybackQuality(Stores.settings.value))
         preparedType.getDeclaredField("ready").apply { isAccessible = true }.setBoolean(prepared, true)
         setField("prepared", prepared)
         return engine

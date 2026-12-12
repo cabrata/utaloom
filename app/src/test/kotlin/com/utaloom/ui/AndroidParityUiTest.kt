@@ -51,7 +51,6 @@ import com.utaloom.playback.PlayedAudio
 import com.utaloom.playback.Player
 import com.utaloom.playback.PlayerState
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.Json
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface as RasterSurface
@@ -75,6 +74,56 @@ class AndroidParityUiTest {
         assumeTrue("Requires isolated Stores environment under build, never a real profile",
             "mac" !in os && base != null && File(base).canonicalFile.toPath().startsWith(File("build").canonicalFile.toPath()))
         configureImageLoader()
+    }
+
+    @Test
+    fun glassSyncedLyricsKeepOtherLinesReadableInDarkAndLight() {
+        val settings = Stores.settings.value
+        val state = Player::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(Player)
+            as kotlinx.coroutines.flow.MutableStateFlow<PlayerState>
+        val previous = state.value
+        val track = Song("glasslyric1", "Glass lyric fixture", listOf("Utaloom"), duration = 30)
+        val first = "Soft light on the water"
+        val second = "The city wakes again"
+        val third = "Footsteps fade into the blue"
+        val fixture = com.utaloom.shared.Lyrics("Fixture", true, listOf(
+            com.utaloom.shared.LyricLine(1_000L, first),
+            com.utaloom.shared.LyricLine(6_000L, second),
+            com.utaloom.shared.LyricLine(11_000L, third),
+        ), listOf(first, second, third).joinToString("\n"))
+        try {
+            kotlinx.coroutines.runBlocking {
+                com.utaloom.lyrics.LyricsRepository.cached(track.id, settings.lyricsProviders) { fixture }
+            }
+            for ((mode, width) in listOf("dark" to 620, "light" to 380)) {
+                Stores.settings.update { settings.copy(appStyle = "glass", darkMode = mode, offlineMode = true,
+                    lyricsRomanize = false) }
+                state.value = PlayerState(queue = listOf(track), index = 0, durationMs = 30_000, positionMs = 3_000)
+                Scene(width, 570) { LyricsPanel(compact = width < 400) }.use { ui ->
+                    ui.await("Synced lyric fixture") { ui.find(third) != null }
+                    ui.frame(42)
+                    ui.assertFits(first)
+                    ui.assertFits(second)
+                    ui.assertFits(third)
+                    assertTrue(ui.enabled(second))
+                    ui.capture("synced-glass-$mode-first")
+                    ui.hover(second)
+                    ui.frame(42)
+                    ui.capture("synced-glass-$mode-hover")
+                    // Advance the cached track without starting playback or accessing the network.
+                    state.value = state.value.copy(positionMs = 7_000)
+                    ui.hoverAt(Offset(0f, 0f))
+                    ui.frame(48)
+                    ui.assertFits(second)
+                    assertTrue(ui.enabled(third))
+                    ui.capture("synced-glass-$mode-second")
+                }
+            }
+        } finally {
+            state.value = previous
+            Stores.settings.update { settings }
+            com.utaloom.lyrics.LyricsRepository.invalidate(track.id)
+        }
     }
 
     @Test
@@ -168,6 +217,9 @@ class AndroidParityUiTest {
                 ui.click("Offline mode")
                 assertFalse(Stores.settings.value.offlineMode)
                 ui.click("Download quality: High")
+                ui.click("Hi-Res FLAC")
+                assertEquals("HI_RES", Stores.settings.value.downloadQuality)
+                ui.click("Download quality: Hi-Res FLAC")
                 ui.click("Low")
                 assertEquals("LOW", Stores.settings.value.downloadQuality)
                 ui.click("Offline mode")
@@ -482,14 +534,57 @@ class AndroidParityUiTest {
     }
 
     @Test
+    fun changeAudioQualityAndAtmosFromThePlayer() {
+        val original = Stores.settings.value
+        try {
+            Stores.settings.update { Settings(offlineMode = true, preferDolbyAtmos = false) }
+            val info = AudioQualityInfo(AudioQualityInfo.Tier.HI_RES, "FLAC", "Fixture",
+                reported = PlayedAudio(24, 96_000, mimeType = "flac"))
+            Scene(420, 800) { AudioQualityButton(PlayerState(audioQuality = info)) }.use { ui ->
+                ui.click("Hi-Res · reported")
+                ui.requireText("Streaming preferences")
+                ui.click("Audio quality: Automatic")
+                ui.click("Hi-Res lossless")
+                assertEquals("HI_RES", Stores.settings.value.audioQuality)
+                ui.scrollTo("Prefer Dolby Atmos")
+                ui.click("Prefer Dolby Atmos")
+                assertTrue(Stores.settings.value.preferDolbyAtmos)
+                assertNull(ui.find("Reload track"))
+                ui.capture("audio-preferences-420")
+                ui.click("Close")
+                ui.requireText("Hi-Res · reported")
+            }
+        } finally { Stores.settings.update { original } }
+    }
+
+    @Test
+    fun pipelineCanRestoreOriginalLevelForTheCurrentTrack() {
+        val enabled = mutableStateOf(true)
+        val info = com.utaloom.playback.audioQualityOf(reported = PlayedAudio(mimeType = "opus"), loudnessDb = 6.0)
+        Scene(400, 760) {
+            AudioPipelineDialog(info, {}, normalization = if (enabled.value) com.utaloom.playback.LoudnessLevel.AGGRESSIVE else null,
+                onNormalize = { enabled.value = it })
+        }.use { ui ->
+            ui.assertFits("Volume normalization")
+            ui.requireText("-6.0 dB · Turn off for original level")
+            ui.click("Volume normalization")
+            ui.requireText("Off · Original track level")
+            ui.click("Volume normalization")
+            ui.requireText("-6.0 dB · Turn off for original level")
+            ui.capture("audio-level-400")
+        }
+    }
+
+    @Test
     fun pipelineShowsEmptyLoadingErrorAndSeparatesReportedFormatFromMeasurements() {
         val info = mutableStateOf<AudioQualityInfo?>(null)
         val loading = mutableStateOf(false)
         val error = mutableStateOf<String?>(null)
+        val upgrading = mutableStateOf(false)
         val open = mutableStateOf(true)
         Scene(400, 900) {
             if (open.value) AudioPipelineDialog(info.value, { open.value = false }, loading.value, error.value,
-                outputName = "Fixture headphones", speed = 1.25f, pitch = -2, equalizerEnabled = true)
+                outputName = "Fixture headphones", speed = 1.25f, pitch = -2, equalizerEnabled = true, upgrading = upgrading.value)
         }.use { ui ->
             ui.requireText("No audio loaded. Play a track to view its format.")
             ui.requireText("Speed: 1.25×")
@@ -506,6 +601,9 @@ class AndroidParityUiTest {
             info.value = AudioQualityInfo(AudioQualityInfo.Tier.HI_RES, "FLAC", "Fixture provider",
                 reported = PlayedAudio(24, 96_000, null, "audio/flac"))
             ui.frame()
+            upgrading.value = true
+            ui.frame()
+            ui.requireText("Checking for a better matching stream. Current audio keeps playing.")
             ui.requireText("Source-reported format")
             ui.requireText("Sample rate: 96 kHz")
             ui.requireText("Track metadata not available yet.")
@@ -581,8 +679,132 @@ class AndroidParityUiTest {
         }
     }
 
-    private class Scene(private val width: Int, private val height: Int, content: @Composable () -> Unit) : AutoCloseable {
-        private val recomposer = FrameRecomposer(Dispatchers.Unconfined)
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun resizeHomePlayerAndPanelsWithoutResettingTheTrack() {
+        assumeTrue("Uses a local fixture without starting playback", !Player.available)
+        val state = Player::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(Player)
+            as kotlinx.coroutines.flow.MutableStateFlow<PlayerState>
+        val previous = state.value
+        val original = Stores.settings.value
+        val library = Stores.library.value
+        val navigation = Nav.stack.toList()
+        val offline = YouTube.offlineMode
+        val cover = File(System.getenv("UTALOOM_TEST_COVER") ?: "src/main/resources/icon.png").absolutePath
+        val songs = (1..24).map { index ->
+            Song("resize-$index", "A long title that should fit on any screen $index",
+                listOf("Utaloom"), duration = 256, thumbnail = cover)
+        }
+        val page = com.utaloom.innertube.pages.HomePage(
+            chips = emptyList(),
+            sections = listOf(
+                com.utaloom.innertube.pages.HomePage.Section("Quick picks", null, null, null, songs.map { it.toSongItem() }),
+                com.utaloom.innertube.pages.HomePage.Section("Keep listening", null, null, null, songs.take(12).map { it.toSongItem() }),
+            ),
+        )
+        try {
+            Stores.library.update { LibraryState() }
+            val paused = PlayerState(queue = songs, index = 0, durationMs = 256000, positionMs = 39000, queueTitle = "Library mix")
+            state.value = paused
+            Nav.root(Screen.Home)
+            for ((style, mode) in listOf("material" to "dark", "glass" to "dark", "glass" to "light")) {
+                Stores.settings.update { Settings(appStyle = style, darkMode = mode, offlineMode = true,
+                    dynamicColor = false, dynamicIslandEnabled = false, lyricsDisabled = it.lyricsProviderOrder.toSet()) }
+                val fullscreen = mutableStateOf(false)
+                Scene(380, 660) {
+                    UtaloomApp(fullscreen = fullscreen.value, onFullscreenChange = { fullscreen.value = it },
+                        screenContent = { HomeScreen(preview = page) })
+                }.use { ui ->
+                    ui.await("Loaded recommendations") { ui.find("Quick picks") != null }
+                    var normalSeekWidth = 0f
+                    for ((width, height) in listOf(380 to 660, 620 to 480, 840 to 530, 1040 to 640, 1280 to 820, 1468 to 800, 1920 to 1080)) {
+                        ui.resize(width, height)
+                        listOf("Open player", "Full screen (F11)", "Play", "Next", "Library", "Play all").forEach(ui::assertFits)
+                        val full = ui.control("Full screen (F11)").boundsInRoot
+                        check(full.right > width - 90 && full.width >= 44) { "Fullscreen control at $width: $full" }
+                        if (width >= 600) {
+                            val seek = ui.requireText("Playback position").boundsInRoot
+                            check(seek.width > 70f && seek.right < full.left) { "Seek at $width: $seek" }
+                            if (width == 1280) normalSeekWidth = seek.width
+                            if (width == 1920) {
+                                check(seek.width > normalSeekWidth * 1.2f) { "Timeline did not grow: $seek" }
+                                check(ui.control("Play all").boundsInRoot.right > width * 0.9f)
+                                val rightColumn = if (style == "glass") 12 else 16
+                                check(ui.requireText(songs[rightColumn].title).boundsInRoot.left > width * 0.65f)
+                            }
+                        }
+                        if (style == "glass" && width >= 1180) {
+                            val destination = ui.control("Library").boundsInRoot
+                            check(destination.width >= 160f) { "Wide Glass navigation must show readable text: $destination" }
+                        }
+                        ui.key(KeyEvent.VK_TAB)
+                        assertTrue("Keyboard focus missing at $width ($style/$mode)", ui.hasFocusedControl())
+                        ui.capture("responsive-$style-${if (mode == "light") "light-" else ""}$width")
+                    }
+                    ui.clickDescriptionPrefix("Audio quality:")
+                    ui.requireText("Audio pipeline")
+                    ui.click("Close")
+                    ui.click("Queue")
+                    ui.requireText("24 songs")
+                    ui.click("Queue")
+                    ui.click("Lyrics")
+                    ui.await("Empty lyric panel") { ui.find("No lyrics found") != null }
+                    ui.click("Lyrics")
+                    ui.click("Library")
+                    assertEquals(Screen.Library, Nav.current)
+                    ui.click("Home")
+                    assertEquals(Screen.Home, Nav.current)
+                    ui.click("Full screen (F11)")
+                    ui.requireText("Exit full screen (Esc)")
+                    for ((width, height) in listOf(1504 to 1003, 960 to 540, 720 to 460, 600 to 430, 360 to 640)) {
+                        ui.resize(width, height)
+                        for (action in listOf("Play", "Lyrics", "Queue", "More options", "Exit full screen (Esc)")) {
+                            ui.assertFits(action)
+                            check(ui.control(action).boundsInRoot.height >= 44f) { "$action clipped at $width" }
+                        }
+                        ui.capture("fullscreen-$style-${if (mode == "light") "light-" else ""}$width")
+                    }
+                    ui.resize(1200, 720)
+                    val play = ui.control("Play").boundsInRoot
+                    ui.click("Share song")
+                    ui.click("Copy song")
+                    assertTrue(ui.copiedText.orEmpty().contains(songs.first().title))
+                    ui.click("Close")
+                    ui.click("Sleep timer")
+                    ui.requireText("Finish current song")
+                    ui.click("Close")
+                    ui.click("More options")
+                    ui.requireText("Configure music sources")
+                    ui.key(KeyEvent.VK_ESCAPE)
+                    ui.click("Lyrics")
+                    ui.assertFits("Expand lyrics")
+                    assertEquals(play, ui.control("Play").boundsInRoot)
+                    ui.click("Expand lyrics")
+                    ui.click("Restore player controls")
+                    ui.click("Queue")
+                    ui.assertFits("24 songs")
+                    assertEquals(play, ui.control("Play").boundsInRoot)
+                    ui.capture("queue-$style-$mode")
+                    ui.click("Now playing")
+                    ui.click("Exit full screen (Esc)")
+                    ui.await("Return to Home") { ui.find("Quick picks") != null }
+                    ui.resize(380, 660)
+                    ui.assertFits("Full screen (F11)")
+                    assertEquals(paused, state.value)
+                }
+            }
+        } finally {
+            state.value = previous
+            Stores.settings.update { original }
+            Stores.library.update { library }
+            Nav.stack.clear(); Nav.stack.addAll(navigation)
+            YouTube.offlineMode = offline
+        }
+    }
+
+    private class Scene(private var width: Int, private var height: Int, content: @Composable () -> Unit) : AutoCloseable {
+        private val uiThread = TestSceneDispatcher()
+        private val recomposer = FrameRecomposer(uiThread)
         private val owners = mutableListOf<SemanticsOwner>()
         var copiedText: String? = null
             private set
@@ -593,8 +815,8 @@ class AndroidParityUiTest {
         private val context = object : PlatformContext by PlatformContext.Empty() {
             override val windowInfo = object : WindowInfo {
                 override val isWindowFocused = true
-                override val containerSize = IntSize(width, height)
-                override val containerDpSize = DpSize(width.dp, height.dp)
+                override val containerSize get() = IntSize(width, height)
+                override val containerDpSize get() = DpSize(width.dp, height.dp)
             }
             override val inputModeManager = object : InputModeManager {
                 override var inputMode = InputMode.Keyboard
@@ -613,7 +835,15 @@ class AndroidParityUiTest {
         private val dispatcher = context.architectureComponentsOwner.javaClass.getMethod("getNavigationEventDispatcher").invoke(context.architectureComponentsOwner)
         private fun dispatchInput(method: String) = dispatcher.javaClass.methods.single { it.name == method && it.parameterCount == 1 }.invoke(dispatcher, backInput)
         private val scene = CanvasLayersComposeScene(recomposer, size = IntSize(width, height), platformContext = context)
-        private val surface = RasterSurface.makeRasterN32Premul(width, height)
+        private var surface = RasterSurface.makeRasterN32Premul(width, height)
+        fun resize(w: Int, h: Int) {
+            width = w
+            height = h
+            scene.size = IntSize(w, h)
+            surface.close()
+            surface = RasterSurface.makeRasterN32Premul(w, h)
+            frame()
+        }
         private val keyboard = Canvas()
         private var time = 0L
         init {
@@ -629,6 +859,7 @@ class AndroidParityUiTest {
         }
         fun frame(count: Int = 8) {
             repeat(count) {
+                uiThread.drain()
                 time += 16_000_000
                 recomposer.performFrame(time)
                 scene.measureAndLayout()
@@ -658,6 +889,8 @@ class AndroidParityUiTest {
             scene.sendPointerEvent(event, at, timeMillis = time / 1_000_000, type = PointerType.Mouse, buttons = PointerButtons(isPrimaryPressed = pressed))
             frame(2)
         }
+        fun hover(label: String) = hoverAt(control(label).boundsInRoot.center)
+        fun hoverAt(at: Offset) = pointer(PointerEventType.Move, at, false)
         private fun clickNode(node: SemanticsNode) {
             val at = node.boundsInRoot.center
             check(at.x in 0f..width.toFloat() && at.y in 0f..height.toFloat()) { "Control outside scene: ${node.boundsInRoot}" }

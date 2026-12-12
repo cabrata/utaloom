@@ -1,7 +1,6 @@
 package com.utaloom.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -12,20 +11,41 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.utaloom.data.Settings
 import com.utaloom.data.Stores
 import com.utaloom.playback.AddonAuthRequiredException
 import com.utaloom.playback.MusicAddon
 import com.utaloom.playback.MusicAddons
+import com.utaloom.playback.StreamQuality
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** BitChord-compatible add-ons, tried top to bottom before YouTube Music. */
+@Composable
+internal fun StreamingPreferences(settings: Settings) {
+    val quality = StreamQuality.entries.find { it.name == settings.audioQuality } ?: StreamQuality.AUTO
+    val description = when {
+        !quality.allowsAddons -> "Uses YouTube Music only."
+        settings.musicAddons.none { it.enabled } -> "Starts with YouTube Music. Enable an add-on for automatic lossless or Atmos upgrades."
+        quality == StreamQuality.AUTO -> "Starts with YouTube Music, then upgrades in the background when a better matching stream is ready."
+        quality == StreamQuality.HI_RES -> "Starts with YouTube High, then checks enabled add-ons for Hi-Res within their quality limits."
+        else -> "Starts with YouTube High, then checks enabled add-ons for a matching lossless stream."
+    }
+    SettingsChoice("Audio quality", description, quality.name, StreamQuality.entries.map { it.name to it.label }) { value ->
+        Stores.settings.update { it.copy(audioQuality = value) }
+    }
+    SettingsToggle("Prefer Dolby Atmos", if (quality.allowsAddons)
+        "Try Atmos mixes before stereo, including Hi-Res. Spatial output depends on the decoder and device."
+        else "Select Automatic, Lossless or Hi-Res to use add-ons.", settings.preferDolbyAtmos, enabled = quality.allowsAddons) { value ->
+        Stores.settings.update { it.copy(preferDolbyAtmos = value) }
+    }
+}
+
+/** BitChord-compatible add-ons and the playback policy shared with the player. */
 @Composable
 fun MusicSourcesSettings() {
     val s by Stores.settings.state.collectAsState()
@@ -78,20 +98,9 @@ fun MusicSourcesSettings() {
     }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Add-ons are tried from top to bottom. A song is matched by title, artist and length; when no add-on has it, YouTube Music plays it.",
+        Text("YouTube Music starts first. Add-ons are checked without stopping playback; a verified upgrade keeps your position. Source order breaks quality ties.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Auto and Lossless streaming try add-ons before YouTube Music. High and Low streaming use YouTube Music only. Add-on quality choices are requests, not measured output quality.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.fillMaxWidth().toggleable(s.preferDolbyAtmos, role = Role.Switch) { enabled ->
-            Stores.settings.update { it.copy(preferDolbyAtmos = enabled) }
-        }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Prefer Dolby Atmos", style = MaterialTheme.typography.titleSmall)
-                Text("Request Atmos mixes from add-ons when available. This selects a stream format; Windows DirectSound cannot confirm Atmos decoding or spatial output.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(s.preferDolbyAtmos, onCheckedChange = null)
-        }
+        StreamingPreferences(s)
         if (s.offlineMode) Text("Offline mode: add-on checks, tests and adding links are paused. Only downloaded audio plays.", style = MaterialTheme.typography.bodyMedium)
         if (addons.isEmpty()) Text("No add-ons configured. Add a server when online to request alternate formats.", style = MaterialTheme.typography.bodyMedium)
         addons.forEachIndexed { i, addon ->
@@ -111,7 +120,7 @@ fun MusicSourcesSettings() {
                             Text(when { s.offlineMode -> "Checks paused offline"; status == null -> "Checking…"; status.isEmpty() -> "Working"; else -> "Error: $status" }, style = MaterialTheme.typography.bodySmall,
                                 color = if (!status.isNullOrEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Switch(addon.enabled, { on -> save { list -> list.map { if (it.url == addon.url) it.copy(enabled = on) else it } } },
+                        SettingsSwitch(addon.enabled, { on -> save { list -> list.map { if (it.url == addon.url) it.copy(enabled = on) else it } } },
                             modifier = Modifier.semantics { contentDescription = "Enable ${addon.name}" })
                     }
                     Column {

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,15 +43,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import coil3.ImageLoader
-import coil3.compose.LocalPlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.ktor3.KtorNetworkFetcherFactory
-import coil3.request.ImageRequest
 import com.utaloom.data.PlaylistImports
 import com.utaloom.data.Stores
 import com.utaloom.innertube.YouTube
 import com.utaloom.innertube.models.YouTubeLocale
-import com.utaloom.platform.artworkBitmap
 import com.utaloom.playback.Downloads
 import com.utaloom.playback.Player
 import com.utaloom.together.ListenTogether
@@ -80,12 +78,16 @@ fun applySession() {
     }.start()
 }
 
-private enum class Panel { NONE, QUEUE, LYRICS }
-
 @Composable
-fun UtaloomApp(vlcError: String? = null, fullscreen: Boolean, onFullscreenChange: (Boolean) -> Unit, onOpenMini: () -> Unit = com.utaloom.platform.DesktopWindows::showMini) {
+fun UtaloomApp(
+    vlcError: String? = null,
+    fullscreen: Boolean,
+    onFullscreenChange: (Boolean) -> Unit,
+    onOpenMini: () -> Unit = com.utaloom.platform.DesktopWindows::showMini,
+    screenContent: @Composable () -> Unit = { Content() },
+) {
     val settings by Stores.settings.state.collectAsState()
-    val player by Player.state.collectAsState()
+    val player = playerControls()
     val lt by ListenTogether.state.collectAsState()
     val downloadErrors by Downloads.errors.collectAsState()
     val alarmError by com.utaloom.playback.MusicAlarms.error.collectAsState()
@@ -94,11 +96,13 @@ fun UtaloomApp(vlcError: String? = null, fullscreen: Boolean, onFullscreenChange
         YouTube.offlineMode = settings.offlineMode
         if (settings.offlineMode && (ListenTogether.inRoom || lt.connection in setOf(Connection.CONNECTING, Connection.CONNECTED, Connection.RECONNECTING))) ListenTogether.leaveRoom()
     }
-    var seed by remember { mutableStateOf(DefaultSeed) }
+    val artwork = rememberPlayerBackdrop(player.current?.thumbnail, settings.offlineMode)
+    val seed = if (settings.dynamicColor) artwork.seed ?: DefaultSeed else DefaultSeed
     var fullPlayer by rememberSaveable { mutableStateOf(false) }
+    // Fullscreen is temporary. Keep the expanded player open on exit only if it was already open.
     val showFullPlayer = fullPlayer || fullscreen
-    var fullPage by rememberSaveable { mutableStateOf(PlayerPage.NOW_PLAYING) }
-    var panel by rememberSaveable { mutableStateOf(Panel.NONE) }
+    val browsingState = rememberSaveableStateHolder()
+    var panel by rememberSaveable { mutableStateOf(PlayerPage.NOW_PLAYING) }
     val snackbar = remember { SnackbarHostState() }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -108,7 +112,7 @@ fun UtaloomApp(vlcError: String? = null, fullscreen: Boolean, onFullscreenChange
     LaunchedEffect(player.current, fullscreen) {
         if (player.current == null) {
             fullPlayer = false
-            panel = Panel.NONE
+            panel = PlayerPage.NOW_PLAYING
             if (fullscreen) onFullscreenChange(false)
         }
     }
@@ -119,16 +123,6 @@ fun UtaloomApp(vlcError: String? = null, fullscreen: Boolean, onFullscreenChange
         }
     }
 
-    val ctx = LocalPlatformContext.current
-    LaunchedEffect(player.current?.thumbnail, settings.dynamicColor, settings.offlineMode) {
-        val url = player.current?.thumbnail
-        seed = if (!settings.dynamicColor || settings.offlineMode || url == null) DefaultSeed else withContext(Dispatchers.IO) {
-            runCatching {
-                val img = coil3.SingletonImageLoader.get(ctx).execute(ImageRequest.Builder(ctx).data(hiRes(url, 120)).build()).image
-                img?.let(::artworkBitmap)?.let(::extractSeed)
-            }.getOrNull()
-        } ?: DefaultSeed
-    }
     LaunchedEffect(alarmError) { alarmError?.let { snackbar.showSnackbar(it); com.utaloom.playback.MusicAlarms.clearError() } }
     LaunchedEffect(player.error) { player.error?.let { snackbar.showSnackbar(it); Player.clearError() } }
     LaunchedEffect(lt.message) { lt.message?.let { snackbar.showSnackbar(it); ListenTogether.clearMessage() } }
@@ -153,71 +147,90 @@ fun UtaloomApp(vlcError: String? = null, fullscreen: Boolean, onFullscreenChange
     }
 
     UtaloomTheme(seed, dark, appStyle = settings.appStyle, black = settings.darkMode == "black") {
-        val glass = isUtaloomGlass
-        Surface(color = MaterialTheme.colorScheme.background) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val compact = maxWidth < 840.dp
-                val panelWidth = minOf(380.dp, maxWidth * 0.4f)
-                LaunchedEffect(compact) {
-                    if (compact && panel != Panel.NONE) {
-                        fullPage = if (panel == Panel.QUEUE) PlayerPage.QUEUE else PlayerPage.LYRICS
-                        panel = Panel.NONE
-                        fullPlayer = true
+        CompositionLocalProvider(LocalPlayerBackdrop provides artwork) {
+            Surface(color = MaterialTheme.colorScheme.background) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val compact = maxWidth < 840.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.25f)
+                    val miniBar = maxWidth < 600.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.25f)
+                    val rail = !compact && maxHeight >= 464.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.25f)
+                    val short = maxHeight < 600.dp
+                    val panelWidth = (maxWidth * 0.31f).coerceIn(316.dp, 600.dp)
+                    val narrowPanel = compact && panel != PlayerPage.NOW_PLAYING && !fullPlayer
+                    val navigation: @Composable () -> Unit = {
+                        AppNavigation(rail, searchActive, expanded = isUtaloomGlass && maxWidth >= 1180.dp, onSearch = {
+                            searchActive = true
+                            Nav.root(Screen.Search(""))
+                        }, onDestination = { screen -> searchActive = false; Nav.root(screen) })
                     }
-                }
-                if (!fullscreen) Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.weight(1f)) {
-                        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-                            Column(Modifier.fillMaxHeight().widthIn(max = 1200.dp).fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
-                                TopBar(compact, searchActive, onOpenSettings = { Nav.root(Screen.Settings) }, onOpenRecognition = { Nav.go(Screen.Recognition) },
-                                    onOpenExplore = { Nav.root(Screen.Explore) }, onSearchFocus = { searchActive = true })
-                                if (settings.offlineMode) OfflineNotice(compact)
-                                importing?.takeIf { it.background }?.let { p ->
-                                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        ImportProgress(p, Modifier.weight(1f))
-                                        TextButton(PlaylistImports::cancel) { Text("Cancel") }
+                    if (!fullscreen) browsingState.SaveableStateProvider("browse") {
+                        Column(Modifier.fillMaxSize()) {
+                            Row(Modifier.weight(1f)) {
+                                if (rail) navigation()
+                                BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                                    val edge = ((maxWidth - 760.dp) * 0.024f).coerceIn(0.dp, 64.dp)
+                                    Column(Modifier.fillMaxSize().padding(horizontal = edge)) {
+                                        TopBar(compact, searchActive, onOpenSettings = { Nav.root(Screen.Settings) }, onOpenRecognition = { Nav.go(Screen.Recognition) },
+                                            onOpenExplore = { Nav.root(Screen.Explore) }, onSearchFocus = { searchActive = true })
+                                        if (settings.offlineMode) OfflineNotice(compact)
+                                        importing?.takeIf { it.background }?.let { p ->
+                                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                ImportProgress(p, Modifier.weight(1f))
+                                                TextButton(PlaylistImports::cancel) { Text("Cancel") }
+                                            }
+                                        }
+                                        Box(Modifier.weight(1f)) { screenContent() }
                                     }
                                 }
-                                Box(Modifier.weight(1f)) { Content() }
+                                if (!compact) AnimatedVisibility(panel != PlayerPage.NOW_PLAYING) {
+                                    val glass = isUtaloomGlass
+                                    Box(Modifier.width(panelWidth).fillMaxHeight()
+                                        .padding(top = if (glass) 14.dp else 8.dp, end = if (glass) 14.dp else 8.dp)
+                                        .clip(if (glass) GlassGroupShape else RoundedCornerShape(20.dp))
+                                        .background(if (glass) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLow)) {
+                                        if (panel == PlayerPage.QUEUE) QueuePanel(compact = true) else LyricsPanel()
+                                    }
+                                }
                             }
-                        }
-                        if (!compact) AnimatedVisibility(panel != Panel.NONE) {
-                            Box(Modifier.width(panelWidth).fillMaxHeight().padding(top = 8.dp, end = 8.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)) {
-                                if (panel == Panel.QUEUE) QueuePanel(compact = true) else LyricsPanel()
+                            if (player.current != null && (!compact || !keyboardVisible)) {
+                                if (miniBar) MobilePlayerBar(onFullscreen = { onFullscreenChange(true) }, onOpenFull = {
+                                    focus.clearFocus(); keyboard?.hide()
+                                    fullPlayer = true
+                                })
+                                else PlayerBar(
+                                    short = short,
+                                    activePage = panel,
+                                    onOpenFull = { fullPlayer = true },
+                                    onOpenQueue = { panel = if (panel == PlayerPage.QUEUE) PlayerPage.NOW_PLAYING else PlayerPage.QUEUE },
+                                    onOpenLyrics = { panel = if (panel == PlayerPage.LYRICS) PlayerPage.NOW_PLAYING else PlayerPage.LYRICS },
+                                    onFullscreen = { onFullscreenChange(true) },
+                                    onOpenMini = onOpenMini,
+                                )
                             }
+                            if (!rail && !keyboardVisible) navigation()
                         }
                     }
-                    if (player.current != null && (!compact || !keyboardVisible)) {
-                        if (compact) MobilePlayerBar(onOpenFull = {
-                            focus.clearFocus(); keyboard?.hide()
-                            fullPage = PlayerPage.NOW_PLAYING; fullPlayer = true
-                        })
-                        else PlayerBar(
-                            onOpenFull = { fullPage = PlayerPage.NOW_PLAYING; fullPlayer = true },
-                            onOpenQueue = { panel = if (panel == Panel.QUEUE) Panel.NONE else Panel.QUEUE },
-                            onOpenLyrics = { panel = if (panel == Panel.LYRICS) Panel.NONE else Panel.LYRICS },
-                            onFullscreen = { fullPage = PlayerPage.NOW_PLAYING; fullPlayer = true; onFullscreenChange(true) },
-                            onOpenMini = onOpenMini,
+                    if ((showFullPlayer || narrowPanel) && player.current != null) {
+                        FullPlayer(
+                            onClose = {
+                                if (narrowPanel) panel = PlayerPage.NOW_PLAYING
+                                fullPlayer = false
+                                onFullscreenChange(false)
+                            },
+                            fullscreen = fullscreen,
+                            onToggleFullscreen = { onFullscreenChange(!fullscreen) },
+                            compact = compact && !fullscreen,
+                            initialPage = if (fullPlayer) PlayerPage.NOW_PLAYING else panel,
                         )
                     }
-                    if (!keyboardVisible) BottomNavigation(searchActive, onSearch = {
-                        searchActive = true
-                        Nav.root(Screen.Search(""))
-                    }, onDestination = { screen -> searchActive = false; Nav.root(screen) })
+                    val bottom = when {
+                        showFullPlayer || narrowPanel || keyboardVisible -> 16.dp
+                        player.current == null -> if (rail) 16.dp else 88.dp
+                        rail -> 116.dp
+                        compact -> 160.dp
+                        else -> 184.dp
+                    }
+                    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom))
                 }
-                if (showFullPlayer && player.current != null) {
-                    FullPlayer(
-                        onClose = { fullPlayer = false; onFullscreenChange(false) },
-                        fullscreen = fullscreen,
-                        onToggleFullscreen = { fullPlayer = true; onFullscreenChange(!fullscreen) },
-                        compact = compact,
-                        initialPage = fullPage,
-                    )
-                }
-                val bottom = if (showFullPlayer || keyboardVisible) 16.dp else if (compact) {
-                    if (player.current != null) 152.dp else 88.dp
-                } else if (player.current != null) 96.dp else 16.dp
-                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom))
             }
         }
     }
@@ -230,10 +243,31 @@ private fun GlassNavItem(
     selected: Boolean,
     badge: Int = 0,
     modifier: Modifier = Modifier,
+    expanded: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val interaction = rememberControlInteraction()
+    if (expanded) {
+        Row(modifier.heightIn(min = 48.dp).clip(GlassButtonShape)
+            .background(if (selected) colors.primaryContainer else Color.Transparent)
+            .selectable(selected = selected, interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                role = androidx.compose.ui.semantics.Role.Tab, onClick = onClick)
+            .desktopControl(interaction).semantics {
+                this.selected = selected
+                if (badge > 0) stateDescription = "$badge pending items"
+            }.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(icon, null, Modifier.size(22.dp), tint = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant)
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (badge > 0) Badge { Text("$badge") }
+        }
+        return
+    }
     Column(
         modifier = modifier.heightIn(min = 64.dp).selectable(selected = selected, interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current, role = androidx.compose.ui.semantics.Role.Tab, onClick = onClick)
             .desktopControl(interaction).semantics {
@@ -250,12 +284,12 @@ private fun GlassNavItem(
             }
         }
         Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) colors.primary else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            color = if (selected) colors.onSurface else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun BottomNavigation(searchActive: Boolean, onSearch: () -> Unit, onDestination: (Screen) -> Unit) {
+private fun AppNavigation(rail: Boolean, searchActive: Boolean, expanded: Boolean, onSearch: () -> Unit, onDestination: (Screen) -> Unit) {
     val root = Nav.stack.first()
     val current = Nav.current
     val lt by ListenTogether.state.collectAsState()
@@ -267,23 +301,36 @@ private fun BottomNavigation(searchActive: Boolean, onSearch: () -> Unit, onDest
     )
     val selectedSearch = searchActive || current is Screen.Search
     if (isUtaloomGlass) {
-        val player by Player.state.collectAsState()
-        val settings by Stores.settings.state.collectAsState()
-        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-            GlassChrome(if (settings.offlineMode) null else player.current?.thumbnail, Modifier.widthIn(max = 520.dp).fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    destinations.forEach { (screen, label, icon) ->
-                        val selected = if (screen is Screen.Search) selectedSearch else !selectedSearch && root == screen
-                        GlassNavItem(label, icon, selected,
-                            if (screen == Screen.Together) lt.joinRequests.size + lt.suggestions.size else 0, Modifier.weight(1f)) {
-                            if (screen is Screen.Search) onSearch() else onDestination(screen)
-                        }
+        val selected = if (selectedSearch) {
+            glassDestinations.indexOfFirst { it.screen is Screen.Search }
+        } else {
+            glassDestinations.indexOfFirst { it.screen == root }
+        }
+        GlassNavigation(rail, expanded, selected, lt.joinRequests.size + lt.suggestions.size) { screen ->
+            if (screen is Screen.Search) onSearch() else onDestination(screen)
+        }
+        return
+    }
+    if (rail) {
+        val buttons: @Composable () -> Unit = {
+            Column(Modifier.width(if (expanded) 196.dp else 88.dp)
+                .padding(horizontal = if (expanded) 10.dp else 0.dp, vertical = if (expanded) 16.dp else 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (expanded) Text("Utaloom", Modifier.fillMaxWidth().padding(start = 14.dp, bottom = 18.dp),
+                    style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                destinations.forEach { (screen, label, icon) ->
+                    val selected = if (screen is Screen.Search) selectedSearch else !selectedSearch && root == screen
+                    GlassNavItem(label, icon, selected, if (screen == Screen.Together) lt.joinRequests.size + lt.suggestions.size else 0,
+                        Modifier.fillMaxWidth(), expanded = expanded) {
+                        if (screen is Screen.Search) onSearch() else onDestination(screen)
                     }
                 }
             }
         }
+        Box(Modifier.fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow),
+            contentAlignment = Alignment.Center) { buttons() }
     } else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        NavigationBar(Modifier.widthIn(max = 640.dp).fillMaxWidth(), windowInsets = WindowInsets(0, 0, 0, 0)) {
+        NavigationBar(Modifier.fillMaxWidth(), windowInsets = WindowInsets(0, 0, 0, 0)) {
             destinations.forEach { (screen, label, icon) ->
                 val selected = if (screen is Screen.Search) selectedSearch else !selectedSearch && root == screen
                 val interaction = rememberControlInteraction()
@@ -352,7 +399,7 @@ private fun TopBar(
             Screen.Explore -> "Explore"
             Screen.Together -> "Listen together"
             Screen.Library -> "Your library"
-            is Screen.Search -> "Search"
+            is Screen.Search -> null
             else -> null
         }
         if (title != null) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 2.dp),
@@ -360,13 +407,13 @@ private fun TopBar(
             Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
             if (home) {
                 val historyInteraction = rememberControlInteraction()
-                IconButton({ Nav.go(Screen.SongList("History", "history")) }, Modifier.size(48.dp).desktopControl(historyInteraction), interactionSource = historyInteraction) {
+                IconButton({ Nav.go(Screen.SongList("History", "history")) }, Modifier.headerButton().desktopControl(historyInteraction), interactionSource = historyInteraction) {
                     Icon(Icons.Default.History, "History")
                 }
             }
             if (title != "Explore") {
                 val exploreInteraction = rememberControlInteraction()
-                IconButton(onOpenExplore, Modifier.size(48.dp).desktopControl(exploreInteraction), interactionSource = exploreInteraction) {
+                IconButton(onOpenExplore, Modifier.headerButton().desktopControl(exploreInteraction), interactionSource = exploreInteraction) {
                     Icon(Icons.Default.Explore, "Trending and explore")
                 }
             }
@@ -378,21 +425,26 @@ private fun TopBar(
                 IconButton({ Nav.back() }, enabled = Nav.stack.size > 1, interactionSource = interaction,
                     modifier = Modifier.size(48.dp).desktopControl(interaction, enabled = Nav.stack.size > 1)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             }
-            BoxWithConstraints(Modifier.widthIn(max = 720.dp).weight(1f)) {
+            BoxWithConstraints(Modifier.weight(1f)) {
                 val searchWidth = maxWidth
                 val shown = if (settings.offlineMode) emptyList() else if (query.isBlank()) lib.searchHistory.take(8) else suggestions
                 val interaction = rememberControlInteraction()
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it; focused = true; onSearchFocus(); selectedSuggestion = -1 },
-                    label = { Text(if (settings.offlineMode) "Search downloads" else "Search music") },
+                    label = { Text(if (settings.offlineMode) "Search downloads" else "Search music", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     placeholder = { Text(if (settings.offlineMode) "Downloaded songs and artists" else if (compact) "Songs, albums, artists" else "Songs, albums, artists, podcasts") },
                     leadingIcon = { Icon(Icons.Default.Search, null) },
                     trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Icon(Icons.Default.Close, "Clear search") } },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { submit(query) }),
-                    shape = if (glass) GlassButtonShape else RoundedCornerShape(28.dp),
+                    shape = if (glass) GlassGroupShape else RoundedCornerShape(28.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedBorderColor = Color.Transparent,
+                    ),
                     interactionSource = interaction,
                     modifier = Modifier.fillMaxWidth().focusRequester(searchFocus).onPreviewKeyEvent {
                         if (it.type != KeyEventType.KeyDown) false else when (it.key) {
@@ -421,7 +473,7 @@ private fun TopBar(
             IconButton(onOpenRecognition, Modifier.size(48.dp).desktopControl(recognitionInteraction), interactionSource = recognitionInteraction) {
                 Icon(Icons.Default.Mic, "Recognize music")
             }
-            if (title == null) AccountButton(settings.accountAvatar, settings.accountName, onOpenSettings)
+            if (title == null && (!compact || Nav.stack.size <= 1)) AccountButton(settings.accountAvatar, settings.accountName, onOpenSettings)
         }
     }
 }
@@ -429,7 +481,7 @@ private fun TopBar(
 @Composable
 private fun AccountButton(avatar: String?, name: String?, onClick: () -> Unit) {
     val interaction = rememberControlInteraction()
-    IconButton(onClick, Modifier.size(48.dp).desktopControl(interaction).semantics { contentDescription = "Account and settings" }, interactionSource = interaction) {
+    IconButton(onClick, Modifier.headerButton().desktopControl(interaction).semantics { contentDescription = "Account and settings" }, interactionSource = interaction) {
         if (avatar != null) Thumb(avatar, 34.dp, CircleShape)
         else Icon(Icons.Default.AccountCircle, null, Modifier.size(30.dp))
     }
