@@ -218,11 +218,7 @@ internal fun AndroidFullPlayer(onClose: () -> Unit, fullscreen: Boolean, onToggl
                             Icon(Icons.Default.ExpandMore, "Close player")
                         }
                     }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Now Playing", style = MaterialTheme.typography.titleMedium)
-                        Text(s.queueTitle ?: "Your queue", style = if (tight) MaterialTheme.typography.bodySmall else if (glass) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    Spacer(Modifier.weight(1f))
                     FullscreenButton(fullscreen, onToggleFullscreen)
                 }
                 s.error?.let { error ->

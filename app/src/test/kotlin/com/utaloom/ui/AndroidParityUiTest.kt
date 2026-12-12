@@ -366,8 +366,9 @@ class AndroidParityUiTest {
             )
             for ((width, height) in listOf(360 to 800, 360 to 500)) {
                 Scene(width, height) { FullPlayer(onClose = {}, fullscreen = false, onToggleFullscreen = {}, compact = true) }.use { ui ->
-                    ui.requireText("Now Playing")
-                    ui.requireText("Yellow Mix")
+                    assertNull("The player header no longer repeats the view name", ui.find("Now Playing"))
+                    assertNull("The player header no longer shows the queue name", ui.find("Yellow Mix"))
+                    ui.assertFits("Close player")
                     ui.requireText("Yellow")
                     ui.requireText("Coldplay")
                     val artwork = ui.requireText("Now playing artwork").boundsInRoot
@@ -410,6 +411,15 @@ class AndroidParityUiTest {
                     ui.click("Now playing")
                     ui.requireText("Yellow")
                 }
+            }
+            Stores.settings.update { it.copy(appStyle = "glass") }
+            Scene(960, 600) { FullPlayer(onClose = {}, fullscreen = true, onToggleFullscreen = {}, compact = false) }.use { ui ->
+                assertNull(ui.find("Now Playing"))
+                assertNull(ui.find("Yellow Mix"))
+                ui.assertFits("Close player")
+                ui.assertFits("Exit full screen (Esc)")
+                ui.requireText("Yellow")
+                ui.capture("glass-player-without-header")
             }
             assertEquals("UI fixture must not mutate the persistent queue", queue, Stores.queue.value)
             // This fixture has no network artwork. The player must retain its honest local fallback.
@@ -756,6 +766,8 @@ class AndroidParityUiTest {
                     assertEquals(Screen.Home, Nav.current)
                     ui.click("Full screen (F11)")
                     ui.requireText("Exit full screen (Esc)")
+                    assertNull(ui.find("Now Playing"))
+                    assertNull(ui.find("Library mix"))
                     for ((width, height) in listOf(1504 to 1003, 960 to 540, 720 to 460, 600 to 430, 360 to 640)) {
                         ui.resize(width, height)
                         for (action in listOf("Play", "Lyrics", "Queue", "More options", "Exit full screen (Esc)")) {
