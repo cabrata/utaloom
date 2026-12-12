@@ -10,8 +10,11 @@ import com.utaloom.platform.NativeLibs
 import com.utaloom.runApp
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.awt.Dimension
 import java.awt.GraphicsEnvironment
+import java.awt.Robot
 import java.awt.Window
+import java.awt.event.InputEvent
 import java.awt.event.WindowEvent
 import javax.accessibility.Accessible
 import javax.accessibility.AccessibleContext
@@ -64,6 +67,7 @@ class DynamicIslandWindowTest {
             click(overlay, "Dynamic Island. Island acceptance by Utaloom, Paused")
             await("expanded 640x340 window", stableMillis = 250) { onEdt { overlay.size.width == 640 && overlay.size.height == 340 } }
             click(overlay, "Dynamic Island. Island acceptance by Utaloom, Paused")
+            check(onEdt { overlay.size == Dimension(640, 340) }) { "Native frame shrank before the collapse animation" }
             await("collapsed 304x64 window", stableMillis = 250) { onEdt { overlay.size.width == 304 && overlay.size.height == 64 } }
             click(overlay, "Dynamic Island. Island acceptance by Utaloom, Paused")
             await("re-expanded 640x340 window", stableMillis = 250) { onEdt { overlay.size.width == 640 && overlay.size.height == 340 } }
@@ -74,8 +78,41 @@ class DynamicIslandWindowTest {
             await("like changes real library state") { Stores.library.value.liked.any { it.id == song.id } }
             click(overlay, "Open Utaloom")
             await("open main makes it visible") { onEdt { checkNotNull(main).isShowing } }
+            val original = onEdt { overlay.bounds }
+            val robot = Robot()
+            val gripX = original.x + original.width / 2
+            val gripY = original.y + 7
+            robot.mouseMove(gripX, gripY)
+            robot.mousePress(InputEvent.BUTTON1_DOWN_MASK)
+            try {
+                for (step in 1..10) {
+                    robot.mouseMove(gripX + step * 9, gripY + step * 12)
+                    Thread.sleep(28)
+                }
+            } finally {
+                robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK)
+            }
+            await("drag moves island and saves anchor") {
+                Stores.settings.value.dynamicIslandAnchor != null && onEdt { overlay.y > original.y + 45 }
+            }
+            check(onEdt { overlay.size == Dimension(640, 340) }) { "Dragging toggled the pinned overlay" }
             click(overlay, "Hide Dynamic Island")
             await("hide closes overlay only") { onEdt { !overlay.isShowing && checkNotNull(main).isShowing } }
+
+            val settings = Stores.settings.value
+            val expected = com.utaloom.platform.islandFrames(com.utaloom.platform.enumerateMonitors(),
+                settings.dynamicIslandMonitor, null, settings.dynamicIslandTopOffset, settings.dynamicIslandAnchor,
+                Dimension(304, 64), Dimension(640, 340)).compact
+            // Keep the real mouse clear during reopen so this measures the saved compact window.
+            robot.mouseMove(expected.x + expected.width / 2, expected.y + expected.height + 45)
+            com.utaloom.platform.DesktopWindows.showIsland()
+            await("reopened island restores its moved position", stableMillis = 250) {
+                onEdt {
+                    Window.getWindows().filterIsInstance<ComposeWindow>().any {
+                        it.isShowing && it.title == "Utaloom Dynamic Island" && it.bounds == expected
+                    }
+                }
+            }
             println("PASS: rendered island is top-centered 304x64, expands to 640x340, exposes controls, likes, opens main, and closes independently")
         } finally {
             onEdt { Window.getWindows().filterIsInstance<ComposeWindow>().filter { it.isShowing }.forEach { it.dispatchEvent(WindowEvent(it, WindowEvent.WINDOW_CLOSING)) } }

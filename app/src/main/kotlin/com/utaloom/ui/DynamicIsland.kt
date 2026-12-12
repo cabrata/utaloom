@@ -4,17 +4,17 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -26,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -54,6 +55,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -61,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
@@ -70,6 +75,7 @@ import com.utaloom.data.Settings
 import com.utaloom.data.Song
 import com.utaloom.data.Stores
 import com.utaloom.lyrics.LyricsRepository
+import com.utaloom.platform.IslandFrames
 import com.utaloom.platform.artworkBitmap
 import com.utaloom.playback.Downloads
 import com.utaloom.playback.Player
@@ -77,6 +83,7 @@ import com.utaloom.playback.PlayerState
 import com.utaloom.shared.Lyrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 internal enum class IslandPlaybackStatus { EMPTY, BUFFERING, PLAYING, PAUSED, ERROR }
@@ -96,7 +103,16 @@ internal fun glassHighlight(phase: Float) = Offset(phase, phase * 0.6f - 0.3f)
 
 @Composable
 @OptIn(ExperimentalComposeUiApi::class)
-fun DynamicIsland(onShowMain: () -> Unit, onClose: () -> Unit, onExpandedChange: (Boolean) -> Unit = {}) {
+internal fun DynamicIsland(
+    onShowMain: () -> Unit,
+    onClose: () -> Unit,
+    nativeExpanded: Boolean,
+    frames: IslandFrames,
+    onExpandedChange: (Boolean) -> Unit,
+    onDragStart: () -> Unit,
+    onDrag: () -> Unit,
+    onDragStop: (Boolean) -> Unit,
+) {
     val state by Player.state.collectAsState()
     val library by Stores.library.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
@@ -109,27 +125,46 @@ fun DynamicIsland(onShowMain: () -> Unit, onClose: () -> Unit, onExpandedChange:
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
-    val expanded = pinnedOpen || hovered
-    val targetSize = islandSize(expanded)
-    // iOS / Windhawk Dynamic Island spring: expand is crisp (stiff), collapse settles smoothly
-    val width by animateDpAsState(
-        targetSize.width,
-        spring(dampingRatio = if (expanded) 0.78f else 0.86f, stiffness = if (expanded) 380f else 260f, visibilityThreshold = 0.5.dp),
-        label = "islandWidth",
-    )
-    val height by animateDpAsState(
-        targetSize.height,
-        spring(dampingRatio = if (expanded) 0.80f else 0.88f, stiffness = if (expanded) 380f else 260f, visibilityThreshold = 0.5.dp),
-        label = "islandHeight",
-    )
-    val corner by animateDpAsState(if (expanded) 30.dp else 32.dp, spring(stiffness = 400f), label = "islandCorner")
+    var hoverOpen by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(hovered, dragging) {
+        if (!dragging) {
+            delay(if (hovered) 85L else 135L)
+            hoverOpen = hovered
+        }
+    }
+    val expanded = if (dragging) dragExpanded else pinnedOpen || hoverOpen
+    val progress = remember { Animatable(0f) }
+    val expandedChange by rememberUpdatedState(onExpandedChange)
+    LaunchedEffect(expanded) {
+        // Reserve native room before growing; on collapse keep it until the pill has fully shrunk.
+        // Cancelling/reversing the effect starts the new motion from the same visual position.
+        if (expanded) {
+            expandedChange(true)
+            withFrameNanos { }
+        }
+        progress.animateTo(if (expanded) 1f else 0f, tween(
+            if (expanded) 310 else 285, easing = CubicBezierEasing(0.22f, 0.8f, 0.24f, 1f),
+        ))
+        if (!expanded) expandedChange(false)
+    }
+    val fraction = progress.value.coerceIn(0f, 1f)
+    val width = (frames.compact.width + (frames.expanded.width - frames.compact.width) * fraction).dp
+    val height = (frames.compact.height + (frames.expanded.height - frames.compact.height) * fraction).dp
+    val corner = (32f - 2f * fraction).dp
     val shape = RoundedCornerShape(corner)
-    val hoverLift by animateFloatAsState(if (expanded) 1.015f else 1f, spring(dampingRatio = 0.82f, stiffness = 420f), label = "islandHoverLift")
     val islandScale by animateFloatAsState(
-        if (pressed) 0.965f else hoverLift,
-        spring(dampingRatio = 0.72f, stiffness = 560f),
+        if (pressed && !dragging) 0.975f else 1f,
+        spring(dampingRatio = 0.9f, stiffness = 480f),
         label = "islandPressScale",
     )
+    val gestureExpanded by rememberUpdatedState(expanded)
+    val gestureStart by rememberUpdatedState(onDragStart)
+    val gestureMove by rememberUpdatedState(onDrag)
+    val gestureStop by rememberUpdatedState(onDragStop)
+    val gripAlpha by animateFloatAsState(if (dragging) 0.75f else if (hovered) 0.48f else 0.23f,
+        tween(155), label = "islandGrip")
     // Sample vibrant accent color from album art (Windhawk Auto Accent + Bloom)
     val ctx = LocalPlatformContext.current
     var rawAccent by remember { mutableStateOf<Color?>(null) }
@@ -180,8 +215,6 @@ fun DynamicIsland(onShowMain: () -> Unit, onClose: () -> Unit, onExpandedChange:
     val barPhase = rememberInfiniteTransition(label = "equalizer").animateFloat(
         0f, 1f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "barPhase",
     )
-    val expandedChange by rememberUpdatedState(onExpandedChange)
-    LaunchedEffect(expanded) { expandedChange(expanded) }
     val statusText = when (status) {
         IslandPlaybackStatus.EMPTY -> "Nothing playing"
         IslandPlaybackStatus.BUFFERING -> "Buffering"
@@ -197,7 +230,7 @@ fun DynamicIsland(onShowMain: () -> Unit, onClose: () -> Unit, onExpandedChange:
         intro.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 380f))
     }
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
         Surface(
             color = Color(0xF608080A), // Windhawk Obsidian palette (#08080A)
             contentColor = Color.White,
@@ -205,17 +238,24 @@ fun DynamicIsland(onShowMain: () -> Unit, onClose: () -> Unit, onExpandedChange:
             tonalElevation = 0.dp,
             shadowElevation = 10.dp,
             modifier = Modifier
+                .offset {
+                    if (!nativeExpanded) IntOffset.Zero else IntOffset(
+                        ((frames.compact.x - frames.expanded.x) * (1f - fraction)).dp.roundToPx(),
+                        ((frames.compact.y - frames.expanded.y) * (1f - fraction)).dp.roundToPx(),
+                    )
+                }
                 .size(width, height)
                 .graphicsLayer {
-                    scaleX = islandScale * trackPulse.value * (0.85f + 0.15f * intro.value)
-                    scaleY = islandScale * trackPulse.value * (0.85f + 0.15f * intro.value)
-                    translationY = nudgeY.value
+                    val motion = if (dragging) 1f else trackPulse.value
+                    scaleX = islandScale * motion * (0.91f + 0.09f * intro.value)
+                    scaleY = islandScale * motion * (0.91f + 0.09f * intro.value)
+                    translationY = if (dragging) 0f else nudgeY.value
                     alpha = intro.value
                 }
                 .drawBehind {
                     // Windhawk material: radial top accent bloom + downward depth + moving specular sheen
                     val radius = corner.toPx()
-                    val highlight = glassHighlight(barPhase.value)
+                    val highlight = glassHighlight(if (playing) barPhase.value else 0.5f)
                     drawRoundRect(
                         brush = Brush.radialGradient(
                             colors = listOf(accent.copy(alpha = 0.24f * glow.value), Color.Transparent),
@@ -269,16 +309,42 @@ fun DynamicIsland(onShowMain: () -> Unit, onClose: () -> Unit, onExpandedChange:
             Box(Modifier.fillMaxSize().clip(shape)) {
                 AnimatedContent(
                     targetState = expanded,
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter,
                     transitionSpec = {
-                        // Content morphs: expand fades content in while scale follows the pill growth,
-                        // collapse mirrors it so content never blinks
-                        (fadeIn(tween(150, delayMillis = 45)) + scaleIn(initialScale = 0.92f, animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f)))
-                            .togetherWith(fadeOut(tween(110)) + scaleOut(targetScale = 0.92f, animationSpec = tween(140)))
+                        // Slight overlap keeps title/controls continuous while the shell changes size.
+                        (fadeIn(tween(180, delayMillis = 35)) + slideInVertically(tween(220)) { if (targetState) -6 else 6 })
+                            .togetherWith(fadeOut(tween(105))).using(null)
                     },
                     label = "islandContent",
                 ) { targetExpanded ->
-                    if (targetExpanded) ExpandedIsland(state, statusText, library.liked.any { it.id == song?.id }, guest, settings, downloads.values.toList(), onShowMain, onClose, barPhase.value, accent, artDrop.value)
-                    else CompactIsland(state, statusText, settings.dynamicIslandLyrics, settings.lyricsProviders, settings.dynamicIslandDownloads, downloads.values.toList(), barPhase.value, accent, artDrop.value)
+                    val size = frames.bounds(targetExpanded)
+                    val phase = if (playing) barPhase.value else 0f
+                    // Reveal the full-size content via the outer clip rather than reflowing it every frame.
+                    Box(Modifier.wrapContentSize(Alignment.TopCenter, unbounded = true).size(size.width.dp, size.height.dp)) {
+                        if (targetExpanded) ExpandedIsland(state, statusText, library.liked.any { it.id == song?.id }, guest, settings, downloads.values.toList(), onShowMain, onClose, phase, accent, artDrop.value)
+                        else CompactIsland(state, statusText, settings.dynamicIslandLyrics, settings.lyricsProviders, settings.dynamicIslandDownloads, downloads.values.toList(), phase, accent, artDrop.value)
+                    }
+                }
+                Box(
+                    Modifier.align(Alignment.TopCenter).size(76.dp, 14.dp)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .semantics { contentDescription = "Drag to move Dynamic Island" }
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { _: Offset ->
+                                    dragExpanded = gestureExpanded
+                                    dragging = true
+                                    gestureStart()
+                                },
+                                onDrag = { change, _ -> change.consume(); gestureMove() },
+                                onDragEnd = { gestureStop(true); dragging = false },
+                                onDragCancel = { gestureStop(false); dragging = false },
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.size(28.dp, 2.dp).background(Color.White.copy(alpha = gripAlpha), CircleShape))
                 }
             }
         }

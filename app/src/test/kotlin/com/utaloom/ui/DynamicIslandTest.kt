@@ -1,5 +1,6 @@
 package com.utaloom.ui
 
+import com.utaloom.data.IslandAnchor
 import com.utaloom.data.Settings
 import com.utaloom.data.Song
 import com.utaloom.playback.ActiveDownload
@@ -67,6 +68,7 @@ class DynamicIslandTest {
         assertTrue(defaults.dynamicIslandQueue)
         assertEquals("active", defaults.dynamicIslandMonitor)
         assertEquals(8, defaults.dynamicIslandTopOffset)
+        assertNull(defaults.dynamicIslandAnchor)
 
         val changed = defaults.copy(
             dynamicIslandEnabled = false,
@@ -76,6 +78,7 @@ class DynamicIslandTest {
             dynamicIslandQueue = false,
             dynamicIslandMonitor = "HDMI-1",
             dynamicIslandTopOffset = 16,
+            dynamicIslandAnchor = IslandAnchor("DP-2", 0.37f, 0.84f),
         )
         val parsed = Json.decodeFromString(Settings.serializer(), Json.encodeToString(Settings.serializer(), changed))
         assertFalse(parsed.dynamicIslandEnabled)
@@ -85,6 +88,7 @@ class DynamicIslandTest {
         assertFalse(parsed.dynamicIslandQueue)
         assertEquals("HDMI-1", parsed.dynamicIslandMonitor)
         assertEquals(16, parsed.dynamicIslandTopOffset)
+        assertEquals(changed.dynamicIslandAnchor, parsed.dynamicIslandAnchor)
     }
 
     @Test

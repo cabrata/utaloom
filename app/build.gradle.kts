@@ -226,6 +226,22 @@ if (System.getProperty("os.name").startsWith("Windows")) {
                 "app.mainclass=com.utaloom.PackagedPlayerCheck\n$entries"))
         }
     }
+    tasks.register<Exec>("packagedWindowsMediaTest") {
+        dependsOn(prepareTestImage)
+        workingDir(project.projectDir)
+        executable(testImage.get().file("utaloom.exe").asFile)
+        environment("APPDATA", testData.absolutePath)
+        environment("UTALOOM_SMTC_TEST", "1")
+        doFirst {
+            testData.mkdirs()
+            testData.resolve("windows-media.log").writeText("")
+        }
+        doLast {
+            val report = testData.resolve("windows-media.log").readText()
+            logger.lifecycle(report)
+            check("PASS Windows SMTC: metadata" in report)
+        }
+    }
     tasks.register<Exec>("packagedFullscreenTest") {
         dependsOn(prepareTestImage)
         workingDir(project.projectDir)

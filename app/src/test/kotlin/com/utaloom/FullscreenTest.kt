@@ -435,11 +435,17 @@ object PackagedPlayerCheck {
     @JvmStatic fun main(args: Array<String>) {
         val profile = java.io.File(System.getenv("APPDATA"))
         check(profile.name == "profile" && profile.parentFile.name == "packaged-test")
-        val output = java.io.PrintStream(profile.resolve("fullscreen.log"), Charsets.UTF_8)
+        val mediaTest = System.getenv("UTALOOM_SMTC_TEST") == "1"
+        val logName = if (mediaTest) "windows-media.log" else "fullscreen.log"
+        val output = java.io.PrintStream(profile.resolve(logName), Charsets.UTF_8)
         System.setOut(output)
         System.setErr(output)
         val result = runCatching {
             println("Testing Utaloom ${System.getProperty("utaloom.version")} with ${System.getProperty("java.home")}")
+            if (mediaTest) {
+                WindowsMediaAcceptance.run()
+                return@runCatching
+            }
             val file = Paths.downloads.resolve("screen00001.m4a")
             val silence = java.io.ByteArrayInputStream(ByteArray(60 * 8000 * 2))
             val format = javax.sound.sampled.AudioFormat(8000f, 16, 1, true, false)

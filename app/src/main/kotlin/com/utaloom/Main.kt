@@ -22,12 +22,9 @@ import com.utaloom.ui.Nav
 import com.utaloom.ui.UtaloomApp
 import com.utaloom.ui.applySession
 import com.utaloom.ui.MiniPlayer
-import com.utaloom.ui.DynamicIsland
-import com.utaloom.ui.DefaultSeed
-import com.utaloom.ui.UtaloomTheme
+import com.utaloom.ui.DynamicIslandDesktop
 import com.utaloom.ui.LocalCanvasActive
 import com.utaloom.ui.playerControls
-import com.utaloom.platform.positionDynamicIsland
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.swing.Swing
@@ -59,7 +56,6 @@ internal fun runApp(exitProcessOnExit: Boolean) {
         val miniVisible by DesktopWindows.miniVisible.collectAsState()
         val islandVisible by DesktopWindows.islandVisible.collectAsState()
         val miniState = rememberWindowState(size = DpSize(380.dp, 320.dp))
-        val islandState = rememberWindowState(size = com.utaloom.ui.islandSize(false))
         // AWT's usable work area is already in logical coordinates, including on HiDPI displays.
         val area = remember { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }
         val minimum = remember { java.awt.Dimension(minOf(380, area.width), minOf(500, area.height)) }
@@ -193,6 +189,12 @@ internal fun runApp(exitProcessOnExit: Boolean) {
                     awtWindow = null
                 }
             }
+            LaunchedEffect(window) {
+                if (!isWindows) return@LaunchedEffect
+                // This is the single main HWND, retained even when minimized to the tray.
+                while (!window.isDisplayable) delay(20)
+                com.utaloom.platform.WindowsMediaSession.publishFor(window)
+            }
             LaunchedEffect(fullscreen) {
                 if (windowsFullscreen == null) return@LaunchedEffect
                 // Resize between Compose frames. A native WM_SIZE may cause a synchronous redraw.
@@ -256,36 +258,13 @@ internal fun runApp(exitProcessOnExit: Boolean) {
             window.minimumSize = java.awt.Dimension(340, 310)
             MiniPlayer(::showMain)
         }
-        if (settings.dynamicIslandEnabled && islandVisible) Window(
-            onCloseRequest = DesktopWindows::closeIsland,
+        if (settings.dynamicIslandEnabled && islandVisible) DynamicIslandDesktop(
             visible = !fullscreen,
-            state = islandState,
-            title = "Utaloom Dynamic Island",
             icon = icon,
-            undecorated = true,
-            transparent = true,
-            resizable = false,
-            alwaysOnTop = settings.dynamicIslandAlwaysOnTop,
-        ) {
-            DisposableEffect(window) {
-                if (window.background != java.awt.Color(0, 0, 0, 0)) {
-                    window.background = java.awt.Color(0, 0, 0, 0)
-                }
-                onDispose { islandState.size = com.utaloom.ui.islandSize(false) }
-            }
-            LaunchedEffect(window, islandState.size, settings.dynamicIslandMonitor, settings.dynamicIslandTopOffset) {
-                javax.swing.SwingUtilities.invokeLater {
-                    positionDynamicIsland(window, settings.dynamicIslandMonitor, settings.dynamicIslandTopOffset)
-                }
-            }
-            UtaloomTheme(DefaultSeed, dark = true) {
-                DynamicIsland(
-                    onShowMain = ::showMain,
-                    onClose = DesktopWindows::closeIsland,
-                    onExpandedChange = { islandState.size = com.utaloom.ui.islandSize(it) },
-                )
-            }
-        }
+            settings = settings,
+            onShowMain = ::showMain,
+            onClose = DesktopWindows::closeIsland,
+        )
     }
 }
 

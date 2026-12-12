@@ -1,5 +1,6 @@
 package com.utaloom.platform
 
+import com.utaloom.data.IslandAnchor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -67,6 +68,35 @@ class IslandPlacementTest {
             Point(800, 48),
             islandTopCenter(Rectangle(100, 20, 1920, 1080), Insets(20, 10, 40, 30), Dimension(500, 200)),
         )
+    }
+
+    @Test
+    fun draggedAnchorKeepsBothFramesInsideWorkAreaAtDisplayEdges() {
+        val docked = left.copy(insets = Insets(16, 20, 44, 8))
+        val displays = listOf(docked, primary, right)
+        for (anchor in listOf(IslandAnchor(left.id, 0f, 0f), IslandAnchor(left.id, 1f, 1f))) {
+            val frames = islandFrames(displays, MONITOR_ACTIVE, right.id, 8, anchor,
+                Dimension(304, 64), Dimension(640, 340))
+            assertTrue(docked.usableBounds.contains(frames.expanded))
+            assertTrue(frames.expanded.contains(frames.compact))
+            assertEquals(frames.expanded.y + if (anchor.topY == 0f) 0 else 276, frames.compact.y)
+        }
+        val missing = islandFrames(displays, MONITOR_ACTIVE, right.id, 16, IslandAnchor("unplugged", 0f, 1f),
+            Dimension(304, 64), Dimension(640, 340))
+        assertEquals(islandTopCenter(right, Dimension(304, 64), 16), missing.compact.location)
+    }
+
+    @Test
+    fun absolutePointerDragSelectsTheOtherMonitorAndBoundsInvalidOffsets() {
+        val placement = checkNotNull(islandDragAnchor(Point(-960, 108), Point(0, 0), monitors))
+        assertEquals(left.id, placement.monitorId)
+        assertEquals(0.5f, placement.centerX, 0.001f)
+        assertEquals(0.1f, placement.topY, 0.001f)
+        val clamped = checkNotNull(islandDragAnchor(Point(2600, 10), Point(600, 100), monitors))
+        assertEquals(right.id, clamped.monitorId)
+        assertEquals(0f, clamped.centerX, 0f)
+        assertEquals(0f, clamped.topY, 0f)
+        assertNull(islandDragAnchor(Point(7000, 10), Point(0, 0), monitors))
     }
 
     @Test

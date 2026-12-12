@@ -79,9 +79,10 @@ fun IslandSettings(
             onSelectMonitor?.invoke(id)
             val descriptor = monitors.firstOrNull { it.id == id } ?: IslandMonitorOption(id, id)
             onMonitorSelected?.invoke(descriptor)
-            onUpdateSettings(settings.copy(dynamicIslandMonitor = id))
+            onUpdateSettings(settings.copy(dynamicIslandMonitor = id, dynamicIslandAnchor = null))
         },
-        onTopOffsetChange = { onUpdateSettings(settings.copy(dynamicIslandTopOffset = it.coerceIn(0, 64))) },
+        onTopOffsetChange = { onUpdateSettings(settings.copy(dynamicIslandTopOffset = it.coerceIn(0, 64), dynamicIslandAnchor = null)) },
+        onResetPosition = { onUpdateSettings(settings.copy(dynamicIslandAnchor = null)) },
         modifier = modifier,
     )
 }
@@ -99,6 +100,7 @@ fun IslandSettings(
     onMonitorChange: (String) -> Unit,
     onTopOffsetChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    onResetPosition: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
@@ -131,6 +133,14 @@ fun IslandSettings(
             onAlwaysOnTopChange,
         )
         MonitorSetting(settings.dynamicIslandMonitor, monitors, onMonitorChange)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Drag the small handle at the top of the island to move it.", Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (settings.dynamicIslandAnchor != null && onResetPosition != null) {
+                OutlinedButton(onClick = onResetPosition) { Text("Reset position") }
+            }
+        }
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),

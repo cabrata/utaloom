@@ -45,7 +45,7 @@ Both platforms compile the same Utaloom UI, library, extraction, lyrics and List
 - Categorized, searchable Settings with desktop navigation and a compact category picker
 - Encore yearly listening recap from dated measured playback, with manual stories and local summary export
 - Last.fm and ListenBrainz opt-in scrobbling with persistent offline retry; Discord Rich Presence
-- System tray, media keys, global keyboard shortcuts, mini player, Dynamic Island and MPRIS on Linux
+- System tray, media keys, global keyboard shortcuts, mini player, Dynamic Island, Windows Now Playing (SMTC) and Linux MPRIS
 - Portable library/settings backups with credential exclusion and merge-only restore
 
 ## Hi-Res and Dolby Atmos

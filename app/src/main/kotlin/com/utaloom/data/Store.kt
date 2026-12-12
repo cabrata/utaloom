@@ -65,6 +65,9 @@ fun SongItem.toSong() = Song(
 data class LocalPlaylist(val id: String, val name: String, val songs: List<Song> = emptyList())
 
 @Serializable
+data class IslandAnchor(val monitorId: String, val centerX: Float, val topY: Float)
+
+@Serializable
 data class Settings(
     val darkMode: String = "system", // system | dark | light | black
     val appStyle: String = "material", // material | glass
@@ -154,6 +157,7 @@ data class Settings(
     val dynamicIslandQueue: Boolean = true,
     val dynamicIslandMonitor: String = "active",
     val dynamicIslandTopOffset: Int = 8,
+    val dynamicIslandAnchor: IslandAnchor? = null,
     val globalHotkeysEnabled: Boolean = false,
     val globalHotkeys: Map<String, String> = defaultGlobalHotkeys,
     // Not in the backup allowlist: add-on URLs usually carry an access token.

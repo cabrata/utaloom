@@ -1,5 +1,6 @@
 package com.utaloom.platform
 
+import com.utaloom.data.IslandAnchor
 import java.awt.Dimension
 import java.awt.GraphicsDevice
 import java.awt.GraphicsEnvironment
@@ -10,6 +11,7 @@ import java.awt.Point
 import java.awt.Rectangle
 import java.awt.Toolkit
 import java.awt.Window
+import kotlin.math.roundToInt
 
 const val MONITOR_ACTIVE = "active"
 const val MONITOR_PRIMARY = "primary"
@@ -224,4 +226,53 @@ fun positionDynamicIsland(
     }.onFailure {
         runCatching { window.setLocationRelativeTo(null) }
     }
+}
+
+// Both frames share the same saved anchor. The compact frame is fully inside the expanded
+// frame, even at a display edge, so native resize and the visual morph can happen separately.
+internal data class IslandFrames(val compact: Rectangle, val expanded: Rectangle) {
+    fun bounds(expandedNative: Boolean): Rectangle = if (expandedNative) expanded else compact
+}
+
+internal fun islandFrames(
+    monitors: List<MonitorDescriptor>,
+    preference: String,
+    activeId: String?,
+    topOffset: Int,
+    anchor: IslandAnchor?,
+    compactSize: Dimension,
+    expandedSize: Dimension,
+): IslandFrames {
+    val manualMonitor = anchor?.takeIf { it.centerX.isFinite() && it.topY.isFinite() }
+        ?.let { saved -> monitors.firstOrNull { it.id == saved.monitorId } }
+    val monitor = manualMonitor ?: selectMonitor(monitors, preference, activeId)
+        ?: return IslandFrames(Rectangle(Point(0, topOffset), compactSize), Rectangle(Point(0, topOffset), expandedSize))
+    val work = monitor.usableBounds
+    val center = if (manualMonitor != null && anchor != null) {
+        (work.x + work.width * anchor.centerX.coerceIn(0f, 1f)).roundToInt()
+    } else work.x + work.width / 2
+    val top = if (manualMonitor != null && anchor != null) {
+        (work.y + work.height * anchor.topY.coerceIn(0f, 1f)).roundToInt()
+    } else work.y + topOffset.coerceIn(0, 64)
+
+    fun frame(size: Dimension): Rectangle {
+        val width = size.width.coerceIn(1, work.width.coerceAtLeast(1))
+        val height = size.height.coerceIn(1, work.height.coerceAtLeast(1))
+        val x = (center - width / 2).coerceIn(work.x, work.x + (work.width - width).coerceAtLeast(0))
+        val y = top.coerceIn(work.y, work.y + (work.height - height).coerceAtLeast(0))
+        return Rectangle(x, y, width, height)
+    }
+    return IslandFrames(frame(compactSize), frame(expandedSize))
+}
+
+internal fun islandDragAnchor(pointer: Point, grabOffset: Point, monitors: List<MonitorDescriptor>): IslandAnchor? {
+    // AWT reports the window and the desktop pointer in the same coordinate space, including
+    // monitors to the left of the primary one. Do not accumulate Compose-local drag deltas.
+    val monitor = monitors.firstOrNull { it.bounds.contains(pointer) } ?: return null
+    val work = monitor.usableBounds
+    return IslandAnchor(
+        monitor.id,
+        ((pointer.x - grabOffset.x - work.x).toFloat() / work.width.coerceAtLeast(1)).coerceIn(0f, 1f),
+        ((pointer.y - grabOffset.y - work.y).toFloat() / work.height.coerceAtLeast(1)).coerceIn(0f, 1f),
+    )
 }
