@@ -146,6 +146,7 @@ object Player {
         @Volatile var failed = false
         @Volatile var promoted = false
         @Volatile var positionMs = -1L
+        @Volatile var durationMs = -1L
         var listener: AudioEngine.Listener? = null
     }
     @Volatile private var prepared: PreparedTrack? = null
@@ -1166,6 +1167,7 @@ object Player {
                 candidateTrack = next
                 val probe = object : AudioEngine.Listener {
                     override fun timeChanged(timeMs: Long) { next.positionMs = timeMs }
+                    override fun lengthChanged(lengthMs: Long) { if (lengthMs > 0) next.durationMs = lengthMs }
                     override fun error() { next.failed = true }
                     override fun finished() { next.failed = true }
                 }
@@ -1217,6 +1219,7 @@ object Player {
         // Same recording: retain its YouTube normalization reference to avoid an unmeasured gain jump.
         val quality = audioQualityOf(addonStream = stream, played = played)?.copy(loudnessDb = s.audioQuality?.loudnessDb)
         _state.update { it.copy(addonSource = stream.label, audioQuality = quality, isUpgrading = false,
+            durationMs = next.durationMs.takeIf { duration -> duration > 0 } ?: it.durationMs,
             positionSampledAtNanos = System.nanoTime(), positionRevision = it.positionRevision + 1) }
         updateAudioEffects()
         next.engine.submit { if (currentLoad(next.engine, next.song.id, gen)) next.engine.setVolume(playbackVolume()) }

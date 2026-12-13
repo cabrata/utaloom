@@ -171,12 +171,13 @@ class NativeTransitionsTest {
         val state = field("_state") as MutableStateFlow<PlayerState>
         state.update { it.copy(audioQuality = audioQualityOf(reported = PlayedAudio(mimeType = "opus"), loudnessDb = 6.0), isUpgrading = true) }
         val incoming = RecordingEngine().apply { load(firstFile.absolutePath, emptyMap(), false); tick(3_000) }
-        assertTrue(promoteUpgrade(outgoing, incoming))
+        assertTrue(promoteUpgrade(outgoing, incoming, durationMs = 11_500))
         await("upgrade retires original and stale successor") { outgoing.releases.get() == 1 && successor.releases.get() == 1 }
         assertSame(incoming, currentEngine())
         assertEquals(first.id, Player.state.value.current?.id)
         assertEquals(0, Player.state.value.index)
         assertEquals(3_000L, Player.state.value.positionMs)
+        assertEquals(11_500L, Player.state.value.durationMs)
         assertEquals(79, incoming.level)
         assertFalse(Player.state.value.isUpgrading)
         assertEquals(6.0, Player.state.value.audioQuality!!.loudnessDb!!, 0.0)
@@ -481,7 +482,7 @@ class NativeTransitionsTest {
             return engine
         }
 
-        fun promoteUpgrade(old: RecordingEngine, engine: RecordingEngine, valid: () -> Boolean = { true }): Boolean {
+        fun promoteUpgrade(old: RecordingEngine, engine: RecordingEngine, durationMs: Long = -1, valid: () -> Boolean = { true }): Boolean {
             val mediaType = Player::class.java.declaredClasses.single { it.simpleName == "ResolvedMedia" }
             val mediaConstructor = mediaType.declaredConstructors.single { !it.isSynthetic }.apply { isAccessible = true }
             val stream = MusicAddons.Stream(firstFile.absolutePath, "Fixture", "Test", codec = "pcm")
@@ -490,6 +491,7 @@ class NativeTransitionsTest {
             val constructor = preparedType.declaredConstructors.single { !it.isSynthetic }.apply { isAccessible = true }
             val next = constructor.newInstance(first, 0, engine, (field("generation") as AtomicLong).get(), media, PlaybackQuality(Stores.settings.value))
             preparedType.getDeclaredField("positionMs").apply { isAccessible = true }.setLong(next, engine.time)
+            preparedType.getDeclaredField("durationMs").apply { isAccessible = true }.setLong(next, durationMs)
             return Player::class.java.declaredMethods.single { it.name == "useUpgrade" }.apply { isAccessible = true }
                 .invoke(Player, next, old, PlayedAudio(mimeType = "pcm", sampleRateHz = 8_000), valid) as Boolean
         }

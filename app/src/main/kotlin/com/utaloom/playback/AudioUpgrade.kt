@@ -48,7 +48,8 @@ internal suspend fun AudioEngine.prepareUpgrade(
         }
         if (!accepted || !ready.await()) return@withTimeoutOrNull null
         val seekable = onPlaybackThread {
-            if (failed.get() || !isSeekable || length <= 0 || abs(length - durationMs) > 2_000) false else {
+            val toleranceMs = MusicAddons.durationToleranceSec(stream.isDolbyAtmos, upgrade = true) * 1000L
+            if (failed.get() || !isSeekable || length <= 0 || abs(length - durationMs) > toleranceMs) false else {
                 if (speed != 1f && !setRate(speed)) false else {
                     // Some engines deliver the seek event synchronously.
                     seeking.set(true)
@@ -65,7 +66,7 @@ internal suspend fun AudioEngine.prepareUpgrade(
             if (codec !in LOSSLESS_CODECS && codec !in setOf("mp3", "aac", "he-aac", "opus", "vorbis", "eac3", "eac3-joc", "ac3")) return@onPlaybackThread null
             // Never use an advertised bitrate or Atmos flag to rescue a mismatched decoder.
             val actual = stream.copy(codec = codec, bitrateKbps = played.bitrateKbps?.takeIf { it > 0 },
-                isDolbyAtmos = codec == "eac3-joc")
+                isDolbyAtmos = isAtmosCodec(codec, stream.codec))
             played.takeIf { MusicAddons.worthUpgrading(actual, playingKbps) &&
                 (!quality.compareSources || codec in LOSSLESS_CODECS || actual.isDolbyAtmos) }
         }

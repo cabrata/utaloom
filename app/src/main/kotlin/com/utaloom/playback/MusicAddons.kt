@@ -86,9 +86,11 @@ object MusicAddons {
         val isDolbyAtmos: Boolean
             get() {
                 val codec = audioCodec(format)?.takeIf { it in AUDIO_CODECS }
-                return codec == "eac3-joc" || (codec == null && atmos != false && (
-                    atmos == true || ATMOS_HINT.containsMatchIn("$audioQuality $audioMode ${audioModes.joinToString(" ")} $format")
-                ))
+                if (codec == "eac3-joc") return true
+                if (atmos == false || (codec != null && codec != "eac3")) return false
+                // BitChord lists the base E-AC-3 format in search and the JOC codec in /stream.
+                return (codec == null && atmos == true) ||
+                    ATMOS_HINT.containsMatchIn("$audioQuality $audioMode ${audioModes.joinToString(" ")} $format")
             }
     }
 
@@ -158,7 +160,6 @@ object MusicAddons {
         "application/x-mpegurl" to "application/x-mpegURL", "application/vnd.apple.mpegurl" to "application/x-mpegURL",
     )
 
-    private const val DURATION_TOLERANCE_SEC = 3.0
     private const val HIT_TTL_MS = 5 * 60_000L
     private const val MISS_TTL_MS = 10 * 60_000L
     private val COMBINING_MARKS = Regex("\\p{Mn}+")
@@ -367,16 +368,7 @@ object MusicAddons {
         fetch: suspend (Track) -> StreamResponse?,
     ): Stream? {
         val ceiling = qualityCeiling(addon)
-        // A mid-song switch needs both a real artist credit and a close duration before ranking.
-        val candidates = if (!upgrade) tracks else tracks.filter { track ->
-            durationSec != null && track.duration != null && abs(track.duration - durationSec) <= 2.0 &&
-                artists.any { artist ->
-                    val wanted = fold(artist).split(WORD_SPLIT).filter { it.isNotEmpty() }.joinToString(" ")
-                    val credit = fold(track.artist).split(WORD_SPLIT).filter { it.isNotEmpty() }.joinToString(" ")
-                    wanted.isNotEmpty() && " $wanted " in " $credit "
-                }
-        }
-        for (match in streamCandidates(candidates, title, artists, durationSec, atmos, ceiling)) {
+        for (match in streamCandidates(tracks, title, artists, durationSec, atmos, ceiling, upgrade)) {
             val stream = try {
                 fetch(match)
             } catch (e: CancellationException) {
@@ -399,14 +391,13 @@ object MusicAddons {
 
     internal fun streamCandidates(
         tracks: List<Track>, title: String, artists: List<String>, durationSec: Int?, atmos: Boolean,
-        qualityCeiling: Int = 2,
+        qualityCeiling: Int = 2, upgrade: Boolean = false,
     ): List<Track> {
-        val (immersive, stereo) = tracks.partition { it.isDolbyAtmos }
-        val immersiveMatches = if (atmos && qualityCeiling >= 1) pickMatches(immersive, title, artists, durationSec)
-            .filter { qualityRank(it) <= qualityCeiling }.take(2) else emptyList()
-        val stereoMatches = pickMatches(stereo, title, artists, durationSec).filter { qualityRank(it) <= qualityCeiling }
-            .sortedByDescending(::qualityRank)
-        return (immersiveMatches + stereoMatches).take(MAX_STREAM_ATTEMPTS)
+        val (immersive, stereo) = pickMatches(tracks, title, artists, durationSec, upgrade)
+            .filter { qualityRank(it) <= qualityCeiling }
+            .partition { it.isDolbyAtmos }
+        val preferred = if (atmos && qualityCeiling >= 1) immersive.take(2) else emptyList()
+        return (preferred + stereo.sortedByDescending(::qualityRank)).take(MAX_STREAM_ATTEMPTS)
     }
 
     private fun qualityRank(track: Track): Int = qualityRank("${track.audioQuality} ${track.format}")
@@ -528,21 +519,34 @@ object MusicAddons {
     internal fun pickMatch(tracks: List<Track>, title: String, artists: List<String>, durationSec: Int?): Track? =
         pickMatches(tracks, title, artists, durationSec).firstOrNull()
 
-    private fun pickMatches(tracks: List<Track>, title: String, artists: List<String>, durationSec: Int?): List<Track> {
+    // Atmos mixes can have extra padding. Use the same window for search and the actual decoder.
+    internal fun durationToleranceSec(atmos: Boolean, upgrade: Boolean): Int = when {
+        atmos -> 5
+        upgrade -> 2
+        else -> 3
+    }
+
+    private fun pickMatches(
+        tracks: List<Track>, title: String, artists: List<String>, durationSec: Int?, upgrade: Boolean = false,
+    ): List<Track> {
+        fun artistKey(name: String) = if (upgrade) fold(name).split(WORD_SPLIT).filter { it.isNotEmpty() }.joinToString(" ")
+            else letters(name)
         val wantedTitle = titleKey(title)
-        val wantedArtists = artists.map(::letters).filter { it.isNotEmpty() }
+        val wantedArtists = artists.map(::artistKey).filter { it.isNotEmpty() }
         return tracks
             .filter { track ->
                 if (track.duration != null && (!track.duration.isFinite() || track.duration <= 0)) return@filter false
                 val drift = if (durationSec != null && track.duration != null) abs(track.duration - durationSec) else null
-                val artist = letters(track.artist)
+                val artist = artistKey(track.artist)
                 val artistMatches = when {
+                    // A mid-song switch requires a known duration and a whole artist credit.
+                    upgrade -> drift != null && wantedArtists.any { " $it " in " $artist " }
                     // Without a credit to compare, only a confirmed length tells recordings apart.
                     artist.isEmpty() || wantedArtists.isEmpty() -> drift != null
                     else -> wantedArtists.any { it in artist || artist in it }
                 }
                 track.id.isNotBlank() && titleKey(track.title) == wantedTitle && artistMatches &&
-                    (drift == null || drift <= DURATION_TOLERANCE_SEC)
+                    (drift == null || drift <= durationToleranceSec(track.isDolbyAtmos, upgrade))
             }.sortedBy { track ->
                 if (durationSec != null && track.duration != null) abs(track.duration - durationSec) else Double.MAX_VALUE
             }

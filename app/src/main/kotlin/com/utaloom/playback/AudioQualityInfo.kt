@@ -28,6 +28,7 @@ data class AudioQualityInfo(
 
     private val reportedTier: Boolean
         get() = audioCodec(measured?.mimeType) == null || when (tier) {
+            Tier.DOLBY_ATMOS -> audioCodec(measured?.mimeType) != "eac3-joc"
             Tier.HI_RES -> (measured?.bitDepth ?: 0) <= 16 && (measured?.sampleRateHz ?: 0) <= 48_000
             Tier.HIGH_QUALITY -> (measured?.bitrateKbps ?: 0) < 256
             else -> false
@@ -83,7 +84,7 @@ fun audioQualityOf(
     val sampleRateHz = measured?.sampleRateHz ?: report?.sampleRateHz?.takeIf { sameFormat }
     val bitrateKbps = measured?.bitrateKbps ?: report?.bitrateKbps?.takeIf { sameFormat }
     val tier = when {
-        codec == "eac3-joc" -> AudioQualityInfo.Tier.DOLBY_ATMOS
+        isAtmosCodec(codec, reportedCodec) -> AudioQualityInfo.Tier.DOLBY_ATMOS
         codec in LOSSLESS_CODECS -> if ((bitDepth ?: 0) > 16 || (sampleRateHz ?: 0) > 48_000) AudioQualityInfo.Tier.HI_RES else AudioQualityInfo.Tier.LOSSLESS
         codec == null -> AudioQualityInfo.Tier.UNKNOWN
         (bitrateKbps ?: 0) >= 256 -> AudioQualityInfo.Tier.HIGH_QUALITY
@@ -106,6 +107,10 @@ fun audioQualityOf(
 }
 
 internal val LOSSLESS_CODECS = setOf("flac", "alac", "wav", "pcm", "ape", "aiff")
+
+// VLC can expose only the base E-AC-3 codec of an E-AC-3 JOC stream.
+internal fun isAtmosCodec(codec: String?, reportedCodec: String?): Boolean =
+    codec == "eac3-joc" || (codec == "eac3" && reportedCodec == "eac3-joc")
 
 internal fun formatSampleRate(hz: Int) = "${(hz / 1000.0).toString().removeSuffix(".0")} kHz"
 

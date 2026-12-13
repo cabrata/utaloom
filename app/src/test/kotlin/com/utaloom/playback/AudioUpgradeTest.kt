@@ -37,6 +37,19 @@ class AudioUpgradeTest {
             stream, 180_000, 128, AudioOutputDevice.DEFAULT, 1f, { 30_000 }))
     }
 
+    @Test fun bitChordJocCanUseTheVlcEac3DecoderAndASlightlyLongerMix() = runBlocking {
+        val mix = stream.copy(codec = "eac3-joc", isDolbyAtmos = true)
+        val eac3 = PlayedAudio(mimeType = "eac3", sampleRateHz = 48_000, channels = 6)
+        suspend fun prepare(candidate: MusicAddons.Stream, duration: Long, played: PlayedAudio) =
+            FakeEngine(played, duration = duration).prepareUpgrade(candidate, 153_000, 128,
+                AudioOutputDevice.DEFAULT, 1f, { 30_000 }, StreamQuality.HI_RES)
+        assertEquals(eac3, prepare(mix, 157_312, eac3))
+        assertNull(prepare(mix, 159_000, eac3))
+        assertNull(prepare(mix, 157_312, PlayedAudio(mimeType = "aac")))
+        assertNull(prepare(stream, 157_312, lossless))
+        assertNull(prepare(stream.copy(codec = "eac3"), 153_000, eac3))
+    }
+
     @Test fun rejectionDurationMismatchAndCancellationLeaveNoProbeListener() = runBlocking {
         for (engine in listOf(FakeEngine(lossless, accepted = false), FakeEngine(lossless, duration = 185_000),
             FakeEngine(lossless, seekable = false), FakeEngine(lossless, rateAccepted = false), FakeEngine(lossless, failsOnSeek = true))) {

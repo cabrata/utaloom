@@ -68,6 +68,11 @@ class PlaybackQualityTest {
         assertEquals("Hi-Res · reported", audioQualityOf(hiRes)!!.badge)
         assertEquals("Hi-Res · 96 kHz", audioQualityOf(hiRes, played = PlayedAudio(sampleRateHz = 96000, mimeType = "alac"))!!.badge)
         assertEquals("Dolby Atmos · reported", audioQualityOf(atmos)!!.badge)
+        val compatible = audioQualityOf(atmos, played = PlayedAudio(mimeType = "ec-3"))!!
+        assertEquals("Dolby Atmos · reported", compatible.badge)
+        assertEquals("E-AC-3", compatible.codec)
+        assertEquals("eac3", compatible.measured?.mimeType)
+        assertEquals("eac3-joc", compatible.reported?.mimeType)
         assertEquals("Dolby Atmos", audioQualityOf(atmos, played = PlayedAudio(mimeType = "ec+3"))!!.badge)
         assertEquals("Opus · 128 kbps", audioQualityOf(atmos, played = PlayedAudio(mimeType = "opus", bitrateKbps = 128))!!.badge)
     }

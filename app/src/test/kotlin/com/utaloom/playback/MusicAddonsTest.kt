@@ -42,7 +42,8 @@ class MusicAddonsTest {
 
     private val addon = MusicAddon("https://example.com/addon", "Provider", params = mapOf("quality" to "LOSSLESS"))
     private val track = Track("1", "Song", "Artist", 200.0)
-    private fun response(body: String): StreamResponse = Json.decodeFromString(StreamResponse.serializer(), body)
+    private val json = Json { ignoreUnknownKeys = true }
+    private fun response(body: String): StreamResponse = json.decodeFromString(StreamResponse.serializer(), body)
     private fun stream(body: String, row: Track = track, atmos: Boolean = true, forDownload: Boolean = false) =
         MusicAddons.buildStream(addon, row, response(body), atmos, forDownload)
 
@@ -126,6 +127,58 @@ class MusicAddonsTest {
         assertEquals("flac", fallback.codec)
         assertNull(MusicAddons.buildStream(addon, track.copy(streamURL = "https://cdn.example.com/audio.flac"), StreamResponse(error = "DRM unavailable")))
         assertNull(pick(Track("a", "Get Lucky", "Daft Punk", Double.NaN)))
+    }
+
+    @Test
+    fun bitChordPrefersTheLongerAtmosMixEvenWhenItAppearsAfterSevenStereoResults() = runBlocking {
+        val mix = json.decodeFromString(Track.serializer(), """
+            {"id":"tidal:200413981","title":"Ghost","artist":"Justin Bieber","album":"Justice (Triple Chucks Deluxe)",
+             "duration":157,"source":"tidal","audioQuality":"DOLBY_ATMOS","atmos":true,
+             "audioMode":"DOLBY_ATMOS","audioModes":["DOLBY_ATMOS"],"format":"eac3"}
+        """)
+        val rows = List(7) { Track("stereo-$it", "Ghost", "Justin Bieber", 153.0, audioQuality = "HI_RES_LOSSLESS") } + mix
+        val atmosStream = response("""
+            {"url":"https://example.org/ghost.m4a","codec":"eac3-joc","format":"eac3","container":"mp4",
+             "manifest":"none","audioMode":"DOLBY_ATMOS","quality":"Dolby Atmos","sampleRate":48000}
+        """)
+        val attempts = mutableListOf<String>()
+        suspend fun select(atmos: Boolean, upgrade: Boolean, available: Boolean = true): MusicAddons.Stream? {
+            attempts.clear()
+            return MusicAddons.selectStream(addon, rows, "Ghost", listOf("Justin Bieber"), 153, atmos,
+                quality = StreamQuality.HI_RES, upgrade = upgrade, playingKbps = 128) { match ->
+                attempts += match.id
+                when {
+                    match.id != mix.id -> StreamResponse(url = "https://example.org/stereo.flac")
+                    !available -> null
+                    else -> atmosStream
+                }
+            }
+        }
+        for (upgrade in listOf(false, true)) {
+            val selected = select(atmos = true, upgrade = upgrade)
+            assertEquals(listOf("tidal:200413981"), attempts)
+            assertEquals("eac3-joc", selected?.codec)
+            assertTrue(selected!!.isDolbyAtmos)
+            assertEquals("flac", select(atmos = false, upgrade = upgrade)?.codec)
+            assertEquals(listOf("stereo-0"), attempts)
+            assertEquals("flac", select(atmos = true, upgrade = upgrade, available = false)?.codec)
+            assertEquals(listOf(mix.id, "stereo-0"), attempts)
+        }
+    }
+
+    @Test
+    fun atmosStillNeedsTheSameRecordingAndACompatibleFormat() = runBlocking {
+        val mix = track.copy(format = "eac3", audioMode = "DOLBY_ATMOS")
+        assertTrue(mix.isDolbyAtmos)
+        assertFalse(mix.copy(atmos = false).isDolbyAtmos)
+        assertFalse(mix.copy(format = "flac").isDolbyAtmos)
+        val rows = listOf(mix.copy(duration = 206.0), mix.copy(artist = "Another Band"),
+            mix.copy(title = "Song (Live)"), track.copy(duration = 204.0))
+        for (upgrade in listOf(false, true)) {
+            assertNull(MusicAddons.selectStream(addon, rows, "Song", listOf("Artist"), 200, true, upgrade = upgrade) {
+                throw AssertionError("Unexpected request for $it")
+            })
+        }
     }
 
     @Test
@@ -305,7 +358,6 @@ class MusicAddonsTest {
         assertNull(MusicAddons.normalizeUrl("http://example.com/a"))
         assertNull(MusicAddons.normalizeUrl("file:///tmp/a"))
         val s = Settings(musicAddons = listOf(MusicAddon("https://example.com/a", "k", enabled = false, params = mapOf("quality" to "LOSSLESS"))))
-        val json = Json { ignoreUnknownKeys = true }
         assertEquals(s.musicAddons, json.decodeFromString(Settings.serializer(), json.encodeToString(Settings.serializer(), s)).musicAddons)
         // Settings saved before add-ons existed still load.
         assertEquals(emptyList<MusicAddon>(), json.decodeFromString(Settings.serializer(), "{}").musicAddons)
