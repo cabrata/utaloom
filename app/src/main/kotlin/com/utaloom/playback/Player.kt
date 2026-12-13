@@ -246,22 +246,22 @@ object Player {
             batch.map { async { SpotifyLibrary.match(it) } }.awaitAll().filterNotNull()
         }
         val pages = tracks.asSequence().chunked(6).iterator()
-        while (pages.hasNext() && SpotifyLibrary.connected.value && !Stores.settings.value.offlineMode) {
+        while (pages.hasNext() && SpotifyLibrary.connected && !Stores.settings.value.offlineMode) {
             val songs = match(pages.next())
             currentCoroutineContext().ensureActive()
             if (songs.isEmpty()) continue
             synchronized(this) {
-                if (remoteControlled || revision != queueRevision || !SpotifyLibrary.connected.value || Stores.settings.value.offlineMode) return false
+                if (remoteControlled || revision != queueRevision || !SpotifyLibrary.connected || Stores.settings.value.offlineMode) return false
                 playQueue(songs, title = title)
                 val active = queueRevision
                 spotifyJob = scope.launch {
                     while (pages.hasNext()) {
                         state.first { it.queue.lastIndex - it.index <= 4 }
-                        if (!SpotifyLibrary.connected.value || Stores.settings.value.offlineMode) break
+                        if (!SpotifyLibrary.connected || Stores.settings.value.offlineMode) break
                         val next = match(pages.next())
                         currentCoroutineContext().ensureActive()
                         synchronized(Player) {
-                            if (queueRevision != active || remoteControlled || !SpotifyLibrary.connected.value) return@launch
+                            if (queueRevision != active || remoteControlled || !SpotifyLibrary.connected) return@launch
                             if (next.isNotEmpty()) addToQueue(next)
                         }
                     }

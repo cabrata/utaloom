@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.utaloom.canvas.extractSpDc
 import com.utaloom.data.SavedAccounts
 import com.utaloom.data.Stores
+import com.utaloom.data.spotifyConnected
 import com.utaloom.platform.WebLogin
 import com.utaloom.playback.Player
 import com.utaloom.playback.LoudnessLevel
@@ -96,6 +97,18 @@ private suspend fun signInWithCookie(cookie: String) {
     }
 }
 
+/** The two entry points use exactly the same Spotify sign-in and sign-out actions. */
+internal suspend fun signInToSpotify() {
+    if (Stores.settings.value.offlineMode) return
+    val spDc = WebLogin.run("Sign in to Spotify", "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F", "https://open.spotify.com/") { jar -> jar["sp_dc"]?.let { extractSpDc("sp_dc=$it") } }
+    if (spDc != null) Stores.settings.update { it.copy(spotifySpDc = spDc) }
+}
+
+internal suspend fun signOutOfSpotify() {
+    Stores.settings.update { it.copy(spotifySpDc = null) }
+    withContext(kotlinx.coroutines.NonCancellable) { WebLogin.clearSpotifyProfile() }
+}
+
 @Composable
 fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Dalvik", initialCategory: String? = null) {
     val s by Stores.settings.state.collectAsState()
@@ -115,8 +128,8 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
             browserAccount = null
         }
     }
-    fun webLogin(account: String, run: suspend () -> Unit) {
-        if (browserAccount != null || s.offlineMode) return
+    fun webLogin(account: String, allowOffline: Boolean = false, run: suspend () -> Unit) {
+        if (browserAccount != null || s.offlineMode && !allowOffline) return
         browserAccount = account
         if (account == "youtube") youtubeError = null else spotifyError = null
         browserJob = scope.launch {
@@ -181,13 +194,14 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                             SettingsBlock {
                                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     TextButton({ Nav.go(Screen.Spotify()) }) { Text(tr("Spotify Library")) }
-                                    Text(tr(if (s.spotifySpDc == null) "Sign in to Spotify to show Canvas loops." else "Signed in to Spotify."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(tr(if (s.spotifyConnected) "Signed in for Canvas and Spotify Library."
+                                        else "Sign in once for Canvas, playlists and Liked Songs."),
+                                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(tr("Choose Spotify Canvas under Appearance. Songs without a loop use cover art."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    if (!isMobile && s.spotifySpDc == null) Button({ webLogin("spotify") {
-                                        val spDc = WebLogin.run("Sign in to Spotify", "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F", "https://open.spotify.com/") { jar -> jar["sp_dc"]?.let { extractSpDc("sp_dc=$it") } }
-                                        if (spDc != null) Stores.settings.update { it.copy(spotifySpDc = spDc) }
-                                    } }, enabled = browserAccount == null && !s.offlineMode) { Text(tr("Sign in to Spotify")) }
-                                    if (s.spotifySpDc != null) TextButton({ spotifyError = null; Stores.settings.update { it.copy(spotifySpDc = null) } }, enabled = browserAccount == null) { Text(tr("Sign out of Spotify")) }
+                                    if (!isMobile && !s.spotifyConnected) Button({ webLogin("spotify", run = ::signInToSpotify) },
+                                        enabled = browserAccount == null && !s.offlineMode) { Text(tr("Sign in to Spotify")) }
+                                    if (s.spotifyConnected) TextButton({ webLogin("spotify", allowOffline = true, run = ::signOutOfSpotify) },
+                                        enabled = browserAccount == null) { Text(tr("Sign out of Spotify")) }
                                 }
                                 BrowserFeedback("spotify", spotifyError)
                             }
@@ -221,7 +235,7 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                                 glassIcon = Icons.Default.Gradient) { v -> Stores.settings.update { it.copy(playerBackgroundStyle = v) } }
                             SettingsToggle("Spotify Canvas", when {
                                 !glass -> "Allow muted video loops where the selected player background supports them. Sign in under Accounts & integrations."
-                                s.spotifySpDc == null -> "Sign in under Accounts & integrations to play muted loops."
+                                !s.spotifyConnected -> "Sign in under Accounts & integrations to play muted loops."
                                 s.playerBackgroundStyle != "canvas" -> "Choose Spotify Canvas as the player background to see loops."
                                 else -> "Play muted loops when available, or show cover art."
                             }, s.spotifyCanvasEnabled, glassIcon = Icons.Default.SmartDisplay) { v -> Stores.settings.update { it.copy(spotifyCanvasEnabled = v) } }

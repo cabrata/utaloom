@@ -60,9 +60,10 @@ object WebLogin {
             setInstallDir(installDir(dir))
             // Chromium builds otherwise open a blank "terms of service" first-run dialog over the login window.
             addJcefArgs("--no-first-run", "--no-default-browser-check")
-            // No cache_path: every login starts from a clean, in-memory session.
-            // Own root dir so CEF never shares or locks the default %LOCALAPPDATA%\CEF profile of other CEF apps.
+            // The Web Player can reopen the same first-party account after a restart.
+            // This profile belongs only to Utaloom, independent of the system browser.
             cefSettings.root_cache_path = dir.resolve("root").absolutePath
+            cefSettings.cache_path = dir.resolve("root/Default").absolutePath
             // Packaged builds have no console, so keep Chromium's errors in a file users can send.
             cefSettings.log_file = dir.resolve("debug.log").absolutePath
             cefSettings.log_severity = CefSettings.LogSeverity.LOGSEVERITY_WARNING
@@ -71,6 +72,25 @@ object WebLogin {
                 status.value = "Preparing browser: ${state.name.lowercase().replace('_', ' ')}" + if (percent >= 0) " ${percent.toInt()}%" else ""
             }
         }.build()
+    }
+
+    /** Library browsing uses Chromium's own profile. No credentials are passed to the library. */
+    internal fun newBrowserClient() = app.createClient()
+
+    // Signing in to YouTube must not end the Spotify session, or vice versa.
+    private fun clearSite(spotify: Boolean) {
+        val manager = CefCookieManager.getGlobalManager()
+        val urls = if (spotify) listOf("https://open.spotify.com/", "https://accounts.spotify.com/")
+            else listOf("https://music.youtube.com/", "https://www.youtube.com/", "https://accounts.google.com/")
+        urls.forEach { manager.deleteCookies(it, "") }
+    }
+
+    internal suspend fun clearSpotifyProfile() {
+        if (!Paths.dir.resolve("jcef/root/Default").isDirectory) return
+        withContext(Dispatchers.IO) {
+            val client = app.createClient()
+            try { clearSite(spotify = true) } finally { client.dispose() }
+        }
     }
 
     /**
@@ -103,8 +123,7 @@ object WebLogin {
         // createClient runs CefInitialize on first use; off the EDT a slow or stuck start can't freeze the app.
         val client = withContext(Dispatchers.IO) {
             app.also { status.value = "Starting browser…" }.createClient().also {
-                // The cookie store lives for the whole process: drop the last login so "Sign in again" really asks.
-                CefCookieManager.getGlobalManager().deleteCookies("", "")
+                clearSite(spotify = cookieUrl == "https://open.spotify.com/")
             }
         }
         suspendCancellableCoroutine { cont ->
@@ -146,5 +165,8 @@ object WebLogin {
               }
             }
         }
-    } finally { status.value = null }
+    } finally {
+        if (cookieUrl == "https://music.youtube.com/") runCatching { clearSite(spotify = false) }
+        status.value = null
+    }
 }

@@ -67,12 +67,23 @@ import java.io.File
 // ponytail: pinned scene API avoids a test dependency; migrate to compose-ui-test when upgrading Compose.
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class AndroidParityUiTest {
+    private var previousLanguage: String? = null
+    @org.junit.After
+    fun restoreLanguage() {
+        previousLanguage?.let { language ->
+            Stores.settings.update { it.copy(interfaceLanguage = language) }
+            Stores.settings.flush()
+        }
+    }
+
     @Before
     fun storesMustUseBuildTestData() {
         val os = System.getProperty("os.name").lowercase()
         val base = if ("win" in os) System.getenv("APPDATA") else System.getenv("XDG_DATA_HOME")
         assumeTrue("Requires isolated Stores environment under build, never a real profile",
             "mac" !in os && base != null && File(base).canonicalFile.toPath().startsWith(File("build").canonicalFile.toPath()))
+        previousLanguage = Stores.settings.value.interfaceLanguage
+        Stores.settings.update { it.copy(interfaceLanguage = "en") }
         configureImageLoader()
     }
 
@@ -153,6 +164,32 @@ class AndroidParityUiTest {
                 ui.requireText("Sleep after: 30 min")
             }
         } finally { Stores.settings.update { original } }
+    }
+
+    @Test
+    fun spotifyLoginIncludesCanvasAndLibraryWithoutDeveloperControls() {
+        val settings = Stores.settings.value
+        var attempts = 0
+        try {
+            Stores.settings.update { Settings(offlineMode = false, interfaceLanguage = "id") }
+            Scene(400, 800) {
+                SpotifyScreen(null, "Spotify Library") {
+                    attempts++
+                    kotlinx.coroutines.awaitCancellation()
+                }
+            }.use { ui ->
+                ui.assertFits("Masuk ke Spotify")
+                assertTrue(ui.find("Spotify Client ID") == null)
+                ui.click("Masuk ke Spotify")
+                assertEquals(1, attempts)
+                ui.requireText("Selesaikan proses masuk di jendela Spotify.")
+                ui.click("Batal")
+                ui.requireText("Masuk sekali untuk Canvas, playlist, dan Lagu yang Disukai.")
+                assertTrue(ui.find("Spotify Client ID") == null)
+                assertTrue(ui.find("Opsi lanjutan") == null)
+                ui.capture("spotify-sign-in-indonesia")
+            }
+        } finally { Stores.settings.update { settings } }
     }
 
     @Test

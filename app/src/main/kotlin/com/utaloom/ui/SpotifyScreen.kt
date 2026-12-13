@@ -3,46 +3,68 @@ package com.utaloom.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.utaloom.data.SpotifyLibrary
 import com.utaloom.data.SpotifyRow
 import com.utaloom.data.Stores
+import com.utaloom.data.spotifyConnected
+import com.utaloom.platform.SpotifyLoginExpired
 import com.utaloom.playback.Player
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun SpotifyScreen(id: String?, title: String) {
+internal fun SpotifyScreen(
+    id: String?,
+    title: String,
+    signIn: suspend () -> Unit = ::signInToSpotify,
+) {
     val settings by Stores.settings.state.collectAsState()
-    val connected by SpotifyLibrary.connected.collectAsState()
-    var client by remember { mutableStateOf(settings.spotifyClientId) }
-    val scope = rememberCoroutineScope()
-    val browser = LocalUriHandler.current
-    var retry by remember { mutableIntStateOf(0) }
-    var busy by remember(id) { mutableStateOf(false) }
+    val connected = settings.spotifyConnected
     var message by remember(id) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    var login by remember { mutableStateOf<Job?>(null) }
+    val signingIn = login != null
+    var expired by remember { mutableStateOf(false) }
+    LaunchedEffect(settings.offlineMode) { if (settings.offlineMode) login?.cancel() }
+    var retry by remember { mutableIntStateOf(0) }
+    fun connect() {
+        if (signingIn || settings.offlineMode) return
+        message = null
+        login = scope.launch {
+            try {
+                signIn()
+                if (expired && SpotifyLibrary.connected) retry++
+            }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { message = "Could not sign in to Spotify. Check your connection and try again." }
+            finally { login = null }
+        }
+    }
+    var busy by remember(id) { mutableStateOf(false) }
     var rows by remember(id, connected) { mutableStateOf(emptyList<SpotifyRow>()) }
     LaunchedEffect(id, connected, settings.offlineMode, retry) {
+        if (!connected && id != null && (Nav.current as? Screen.Spotify)?.id == id) Nav.back()
         if (!connected || settings.offlineMode) return@LaunchedEffect
         message = null
+        expired = false
         busy = true
-        rows = if (id == null) listOf(SpotifyRow("liked", "Liked Songs", "Spotify", null)) else emptyList()
+        val pinned = if (id == null) listOf(SpotifyRow("liked", "Liked Songs", "Spotify", null)) else emptyList()
+        rows = pinned
         try {
-            var offset = 0
-            while (true) {
-                val page = SpotifyLibrary.page(id, offset)
-                rows = rows + page.items
-                offset = page.next?.takeIf { it > offset && it < 100_000 } ?: break
-            }
+            SpotifyLibrary.load(id) { rows = pinned + it }
         } catch (e: CancellationException) { throw e }
+        catch (_: SpotifyLoginExpired) {
+            expired = true
+            rows = emptyList()
+        }
         catch (_: Exception) { message = "Could not read this Spotify collection. Check your access or reconnect." }
         finally { busy = false }
     }
@@ -67,25 +89,17 @@ internal fun SpotifyScreen(id: String?, title: String) {
             Text(tr("Read-only Spotify collections. Audio plays through YouTube Music."), style = MaterialTheme.typography.bodyMedium)
         }
         if (settings.offlineMode) item { Text(tr("Go online to access Spotify.")) }
-        else if (!connected) item {
+        else if (!connected || expired) item {
             Column(Modifier.widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(tr("Register this redirect URI in your Spotify app. Use its Client ID to allow read-only access for this session."))
-                SelectionContainer { Text(SpotifyLibrary.REDIRECT, color = MaterialTheme.colorScheme.primary) }
-                OutlinedTextField(client, { client = it.trim() }, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("Spotify Client ID") }, enabled = !busy)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button({
-                        busy = true
-                        message = null
-                        Stores.settings.update { it.copy(spotifyClientId = client) }
-                        scope.launch {
-                            try { SpotifyLibrary.connect(client) }
-                            catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { message = "Spotify sign-in failed. Check the Client ID and redirect URI." }
-                            finally { busy = false }
-                        }
-                    }, enabled = !busy && client.matches(Regex("[a-zA-Z0-9]{32}"))) { Text(tr("Connect Spotify")) }
-                    TextButton({ browser.openUri("https://developer.spotify.com/dashboard") }) { Text("Spotify Dashboard") }
+                Text(tr(if (expired) "Sign in again to reconnect Canvas and Spotify Library."
+                    else "Sign in once for Canvas, playlists and Liked Songs."))
+                Text(tr("Utaloom reads the collection you open in the Spotify Web Player."), style = MaterialTheme.typography.bodySmall)
+                if (signingIn) {
+                    Text(tr("Finish signing in to Spotify in the browser window."))
+                    TextButton({ login?.cancel() }) { Text(tr("Cancel")) }
+                } else {
+                    Button(::connect) { Text(tr("Sign in to Spotify")) }
+                    if (connected) TextButton({ scope.launch { signOutOfSpotify() } }) { Text(tr("Sign out of Spotify")) }
                 }
             }
         } else {
@@ -96,15 +110,15 @@ internal fun SpotifyScreen(id: String?, title: String) {
                         OutlinedButton({ play(rows.shuffled()) }, enabled = !matching && !busy) { Text(tr("Shuffle")) }
                     }
                     TextButton({ retry++ }, enabled = !busy && !matching) { Text(tr("Refresh")) }
-                    TextButton({ SpotifyLibrary.disconnect() }, enabled = !matching) { Text(tr("Disconnect Spotify")) }
+                    TextButton({ scope.launch { signOutOfSpotify() } }, enabled = !matching) { Text(tr("Sign out of Spotify")) }
                 }
             }
             if (!busy && rows.isEmpty() && message == null) item { Text(tr("No songs here yet.")) }
         }
-        if (busy || matching) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (busy || signingIn || matching) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         message?.let { item { Text(tr(it), color = MaterialTheme.colorScheme.error) } }
-        if (connected && !settings.offlineMode) itemsIndexed(rows) { index, row ->
-            Row(Modifier.fillMaxWidth().clickable(enabled = !matching && (id == null || !busy)) {
+        if (connected && !expired && !settings.offlineMode) itemsIndexed(rows) { index, row ->
+            Row(Modifier.fillMaxWidth().clickable(enabled = !matching) {
                 if (id == null) Nav.go(Screen.Spotify(row.id, row.name)) else play(rows.drop(index))
             }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 AsyncImage(row.image, null, Modifier.size(48.dp))

@@ -41,7 +41,7 @@ class FullscreenTest {
         val queue = Stores.queue.value
         val cover = System.getenv("UTALOOM_TEST_COVER")
         val track = Song("screen00001", "A long song title for small windows", listOf("Utaloom"), thumbnail = cover, duration = 60)
-        Stores.settings.update { it.copy(appStyle = "material", minimizeToTray = false, persistentQueue = true, offlineMode = true, visitorData = "fullscreen-test", lyricsDisabled = it.lyricsProviderOrder.toSet(), dynamicIslandEnabled = false) }
+        Stores.settings.update { it.copy(interfaceLanguage = "en", appStyle = "material", minimizeToTray = false, persistentQueue = true, offlineMode = true, visitorData = "fullscreen-test", lyricsDisabled = it.lyricsProviderOrder.toSet(), dynamicIslandEnabled = false) }
         Stores.queue.update { PersistedQueue(listOf(track), title = "Fullscreen test") }
         Nav.root(Screen.Settings)
         val app = thread(name = "fullscreen-test-app", isDaemon = true) { runApp(exitProcessOnExit = false) }

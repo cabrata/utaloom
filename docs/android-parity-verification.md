@@ -25,6 +25,12 @@ Reference: Android v1.10.0, `3d5f33a`. Scope: current desktop ports, not every A
 - A live AutoEq lookup loaded the Sony WH-1000XM4 profile from oratory1990 and returned ten bands. Spotify response parsing used fixtures.
 - In a separate signed-out YouTube test, the extractor returned no playable client before the audio transport started. Live YouTube playback and fallback to YouTube remain unverified.
 
+## Spotify Library and Canvas 1.7.2 on Windows
+
+- Compose tests open the shared login without a Client ID, cancel it, check that developer controls are absent and verify the offline state in Bahasa Indonesia. A fixture checks shared account status through sign-in, offline mode and sign-out.
+- In a separate test profile the bundled browser opened the shared Spotify sign-in, handled cancellation, detected signed-out Web Player access and completed sign-out. A local HTML fixture verified the playlist name, song, artist and duration. A signed-out public Spotify playlist exposed the expected track links, artist links and durations.
+- Separate tests cover collection URLs, overlapping rows and duplicate songs. Access to private playlists and Liked Songs still needs verification with a signed-in account.
+
 ## Delivery gate, bounded scope
 
 - Hard gate PASS: scoped builds and runnable tests exercise real controls, errors and keyboard actions; media slots explicitly sized; no fabricated product claims or generated assets. HTML-only rules do not apply to Compose desktop.

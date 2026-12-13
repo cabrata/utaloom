@@ -67,11 +67,12 @@ data class LocalPlaylist(val id: String, val name: String, val songs: List<Song>
 @Serializable
 data class IslandAnchor(val monitorId: String, val centerX: Float, val topY: Float)
 
+internal val Settings.spotifyConnected get() = !spotifySpDc.isNullOrBlank()
+
 @Serializable
 data class Settings(
     val interfaceLanguage: String = "en",
     val streamCacheMb: Int = 512,
-    val spotifyClientId: String = "",
     val autoSleepEnabled: Boolean = false,
     val autoSleepStart: Int = 22 * 60,
     val autoSleepEnd: Int = 5 * 60,

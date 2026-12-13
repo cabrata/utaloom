@@ -32,7 +32,7 @@ Reference: [cabrata/utaloom-android](https://github.com/cabrata/utaloom-android)
 - Streams with a known size support seekable bounded reads and a size-limited local cache. Add-ons, unknown lengths and direct-stream retries bypass the cache.
 - A buffering BitChord stream gets five seconds to recover before the player attempts YouTube at the last position. Starting YouTube streams have a fifteen-second recovery window.
 - AutoEq loads fixed-band profiles and maps them onto the native VLC equalizer. The Android parametric processor is platform-specific.
-- Spotify Library uses read-only Spotify authorization with PKCE and a registered Client ID. Matching runs in small batches on YouTube Music.
+- Spotify Library and Canvas share one Spotify sign-in. The library reads playlist and song labels displayed by the Web Player in Utaloom’s Chromium profile, then matches tracks on YouTube Music. No separate API key or Client ID is needed.
 - Glass chrome crossfades between softened sleeves and animates pointer hover and press states.
 
 ## Existing desktop capabilities retained

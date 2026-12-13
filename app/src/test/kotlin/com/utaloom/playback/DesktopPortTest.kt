@@ -5,7 +5,6 @@ import com.utaloom.data.*
 import com.utaloom.platform.NativeLibs
 import com.utaloom.ui.translateUi
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -86,14 +85,19 @@ class DesktopPortTest {
         assertTrue(runCatching { AutoEq.parsePreset("Bad", "Preamp: 0 dB", listOf(90f)) }.isFailure)
     }
 
-    @Test fun spotifyUsesRawPageSizeForPaginationAndSkipsUnavailableTracks() {
-        val entry = """{"type":"track","id":"1234567890ABCDEFGHIJKL","name":"Home","duration_ms":153500,"artists":[{"name":"Artist"}]}"""
-        val page = Json.parseToJsonElement("""{"items":[{"track":null},{"item":$entry},{"track":$entry}],"next":"next"}""").jsonObject
-        val tracks = spotifyPage(page, 50, false)
-        assertEquals(53, tracks.next)
-        assertEquals(listOf(153, 153), tracks.items.map { it.seconds })
-        assertEquals("Artist", tracks.items.first().subtitle)
-        assertEquals("Home", tracks.items.first().name)
+    @Test fun canvasAndPlaylistsAlwaysUseTheSameConnectionStatus() {
+        val original = Stores.settings.value
+        try {
+            Stores.settings.update { Settings() }
+            assertFalse(SpotifyLibrary.connected)
+            Stores.settings.update { it.copy(spotifySpDc = "test-fixture") }
+            assertTrue(Stores.settings.value.spotifyConnected)
+            assertTrue(SpotifyLibrary.connected)
+            Stores.settings.update { it.copy(offlineMode = true) }
+            assertTrue(SpotifyLibrary.connected)
+            Stores.settings.update { it.copy(spotifySpDc = null) }
+            assertFalse(SpotifyLibrary.connected)
+        } finally { Stores.settings.update { original } }
     }
 
     @Test fun localizesDisplayTextAndKeepsPinIdentifiersSeparate() {
