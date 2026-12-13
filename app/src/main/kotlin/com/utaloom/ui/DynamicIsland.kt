@@ -424,7 +424,7 @@ private fun CompactIsland(
                 label = "compactSubtitle",
             ) { text ->
                 Text(
-                    text,
+                    tr(text),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = Color(0xFF9B9BA5),
@@ -511,7 +511,7 @@ private fun ExpandedIsland(
                         label = "expandedSubtitle",
                     ) { text ->
                         Text(
-                            text,
+                            tr(text),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             color = if (state.error != null) Color(0xFFFFB4AB) else Color(0xFF9B9BA5),
@@ -558,7 +558,7 @@ private fun ExpandedIsland(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.Download, null, Modifier.size(14.dp), tint = accent)
                             Text(download.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                            Text(download.boundedProgress?.let { "${(it * 100).toInt()}%" } ?: "Starting", color = Color(0xFF9B9BA5), style = MaterialTheme.typography.labelSmall)
+                            Text(tr(download.boundedProgress?.let { "${(it * 100).toInt()}%" } ?: "Starting"), color = Color(0xFF9B9BA5), style = MaterialTheme.typography.labelSmall)
                         }
                         LinearProgressIndicator(
                             progress = { dlProgress },
@@ -610,7 +610,7 @@ private fun ExpandedIsland(
                     val upcoming = state.queue.drop(state.index + 1).take(2)
                     if (upcoming.isNotEmpty()) {
                         HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color(0x22FFFFFF))
-                        Text("Up next", color = Color(0x80FFFFFF), style = MaterialTheme.typography.labelSmall)
+                        Text(tr("Up next"), color = Color(0x80FFFFFF), style = MaterialTheme.typography.labelSmall)
                         upcoming.forEachIndexed { offset, queued ->
                             QueueRow(queued, enabled = !guest, accent = accent) { Player.selectQueueIndex(state.index + offset + 1) }
                         }
@@ -657,11 +657,11 @@ private fun IslandLyricsPane(lyricState: IslandLyrics, song: Song?, positionMs: 
     )
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
         when {
-            song == null -> Text("Play something to see lyrics", color = Color(0xFF9B9BA5), style = MaterialTheme.typography.bodySmall)
-            lyricState is IslandLyrics.Loading -> Text("Loading lyrics", color = Color(0xFF9B9BA5), style = MaterialTheme.typography.bodyMedium)
-            lyricState is IslandLyrics.Unavailable -> Text("No synced lyrics for this track", color = Color(0xFF9B9BA5), style = MaterialTheme.typography.bodyMedium)
-            lyricState is IslandLyrics.Failed -> Text("Lyrics unavailable", color = Color(0xFF9B9BA5), style = MaterialTheme.typography.bodyMedium)
-            lyricState is IslandLyrics.Hidden -> Text("Lyrics hidden in settings", color = Color(0xFF9B9BA5), style = MaterialTheme.typography.bodyMedium)
+            song == null -> Text(tr("Play something to see lyrics"), color = Color(0xFF9B9BA5), style = MaterialTheme.typography.bodySmall)
+            lyricState is IslandLyrics.Loading -> Text(tr("Loading lyrics"), color = Color(0xFF9B9BA5), style = MaterialTheme.typography.bodyMedium)
+            lyricState is IslandLyrics.Unavailable -> Text(tr("No synced lyrics for this track"), color = Color(0xFF9B9BA5), style = MaterialTheme.typography.bodyMedium)
+            lyricState is IslandLyrics.Failed -> Text(tr("Lyrics unavailable"), color = Color(0xFF9B9BA5), style = MaterialTheme.typography.bodyMedium)
+            lyricState is IslandLyrics.Hidden -> Text(tr("Lyrics hidden in settings"), color = Color(0xFF9B9BA5), style = MaterialTheme.typography.bodyMedium)
             lyrics != null -> {
                 val lines = lyrics.lines.filter { !it.background }
                 val centerIdx = if (index >= 0) index else 0

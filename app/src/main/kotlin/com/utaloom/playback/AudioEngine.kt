@@ -52,6 +52,7 @@ interface AudioEngine {
     val rate: Float get() = 1f
     /** Returns false if the backend rejects the media. Headers are unmodified HTTP headers. */
     fun load(url: String, headers: Map<String, String>, startPaused: Boolean): Boolean
+    fun loadStream(input: StreamInput, startPaused: Boolean): Boolean = load(input.url, input.headers, startPaused)
     val time: Long
     val length: Long get() = -1L
     val isSeekable: Boolean

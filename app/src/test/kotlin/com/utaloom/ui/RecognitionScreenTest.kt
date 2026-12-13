@@ -33,7 +33,7 @@ class RecognitionScreenTest {
     @Test fun `empty view explains consent and disables record until agreed`() {
         Scene(IntSize(480, 760)) { RecognitionContent(it, false, false, {}, {}, {}, {}, {}, {}) }.use { ui ->
             ui.requireText("Identify a song")
-            ui.requireText("Only the fingerprint is sent, not raw audio. Audio stays in memory for this attempt and is not saved. Recognition history stays here until you leave this screen.")
+            ui.requireText("Only the fingerprint is sent, not raw audio. Audio stays in memory for this attempt and is not saved. The last 20 matches are saved on this device until you clear them.")
             ui.requireText("Microphone: not checked. Access is used only after you click Record and identify.")
             assertTrue(ui.nodeWithText("Record and identify").config.contains(SemanticsProperties.Disabled))
         }
@@ -74,7 +74,7 @@ class RecognitionScreenTest {
         }.use { ui ->
             ui.requireText("Returned title")
             ui.requireText("Returned artist")
-            ui.requireText("This session")
+            ui.requireText("Recognition history")
             ui.clickText("Search YouTube Music")
             ui.clickText("Open in Shazam")
         }

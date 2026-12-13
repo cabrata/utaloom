@@ -3084,6 +3084,11 @@ object YouTube {
                 }
         }
 
+    /** Raw WEB response containing the replay curve used by Encore. */
+    suspend fun webNext(videoId: String): Result<kotlinx.serialization.json.JsonObject> = runCatching {
+        innerTube.next(WEB, videoId, null, null, null, null).body<kotlinx.serialization.json.JsonObject>()
+    }
+
     suspend fun transcript(videoId: String): Result<String> =
         runCatching {
             val response = innerTube.getTranscript(WEB, videoId).body<GetTranscriptResponse>()

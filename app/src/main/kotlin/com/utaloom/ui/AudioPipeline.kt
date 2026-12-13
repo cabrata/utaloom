@@ -42,25 +42,25 @@ fun AudioPipelineDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.widthIn(max = 560.dp),
-        title = { Text("Audio pipeline") },
+        title = { Text(tr("Audio pipeline")) },
         text = {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when {
-                    error != null -> Text(error, color = MaterialTheme.colorScheme.error)
-                    loading -> Text("Loading audio details…")
-                    info == null -> Text("No audio loaded. Play a track to view its format.")
+                    error != null -> Text(tr(error), color = MaterialTheme.colorScheme.error)
+                    loading -> Text(tr("Loading audio details…"))
+                    info == null -> Text(tr("No audio loaded. Play a track to view its format."))
                 }
-                if (upgrading) Text("Checking for a better matching stream. Current audio keeps playing.",
+                if (upgrading) Text(tr("Checking for a better matching stream. Current audio keeps playing."),
                     style = MaterialTheme.typography.bodySmall)
                 if (info != null) {
-                    Text(info.label, style = MaterialTheme.typography.titleMedium)
+                    Text(tr(info.label), style = MaterialTheme.typography.titleMedium)
                     PipelineValue("Source", info.source)
                     info.reportedQuality?.let { PipelineValue("Provider quality label", it) }
                     info.manifestMimeType?.let { PipelineValue("Manifest", it) }
-                    if (info.reportedAtmos) Text("The provider reports a Dolby Atmos mix. Spatial playback on this output is unverified.")
+                    if (info.reportedAtmos) Text(tr("The provider reports a Dolby Atmos mix. Spatial playback on this output is unverified."))
                 }
                 if (onNormalize != null) {
                     val adjustment = normalization?.adjustmentDb(info?.loudnessDb) ?: 0.0
@@ -74,43 +74,43 @@ fun AudioPipelineDialog(
                 }
                 if (preferences != null) {
                     HorizontalDivider()
-                    Text("Streaming preferences", style = MaterialTheme.typography.titleSmall)
+                    Text(tr("Streaming preferences"), style = MaterialTheme.typography.titleSmall)
                     preferences()
-                    Text(if (onReload != null) "Changes apply to the next track. Choose Reload track to use them now."
-                        else "Changes apply to the next stream. Downloaded files keep their original format.",
+                    Text(tr(if (onReload != null) "Changes apply to the next track. Choose Reload track to use them now."
+                        else "Changes apply to the next stream. Downloaded files keep their original format."),
                         style = MaterialTheme.typography.bodySmall)
                 }
                 if (info != null) {
                     HorizontalDivider()
-                    Text(if (info.source == "Downloaded file" && info.reported?.mimeType == "flac") "FLAC file header" else "Source-reported format",
+                    Text(tr(if (info.source == "Downloaded file" && info.reported?.mimeType == "flac") "FLAC file header" else "Source-reported format"),
                         style = MaterialTheme.typography.titleSmall)
                     PipelineFormat(info.reported)
                     HorizontalDivider()
-                    Text("Selected track (libVLC)", style = MaterialTheme.typography.titleSmall)
+                    Text(tr("Selected track (libVLC)"), style = MaterialTheme.typography.titleSmall)
                     if (info.measured == null) {
-                        Text("Track metadata not available yet.")
+                        Text(tr("Track metadata not available yet."))
                     } else {
                         PipelineFormat(info.measured)
                         if (info.reported?.channels != null && info.measured.channels != null && info.reported.channels != info.measured.channels) {
-                            Text("Channel counts differ between the source and VLC. The device channel layout is unknown.",
+                            Text(tr("Channel counts differ between the source and VLC. The device channel layout is unknown."),
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    Text("Track metadata describes the encoded audio, not decoded PCM or the device signal.", style = MaterialTheme.typography.bodySmall)
+                    Text(tr("Track metadata describes the encoded audio, not decoded PCM or the device signal."), style = MaterialTheme.typography.bodySmall)
                 }
                 HorizontalDivider()
-                Text("Configured processing", style = MaterialTheme.typography.titleSmall)
+                Text(tr("Configured processing"), style = MaterialTheme.typography.titleSmall)
                 PipelineValue("Speed", "${speed}×")
                 PipelineValue("Pitch", "$pitch semitones")
                 PipelineValue("Equalizer", if (equalizerEnabled) "Enabled" else "Off")
                 HorizontalDivider()
-                Text("Output", style = MaterialTheme.typography.titleSmall)
+                Text(tr("Output"), style = MaterialTheme.typography.titleSmall)
                 PipelineValue("Selected device", outputName)
-                Text("Output rate, PCM depth, system mixer, bit-perfect playback and Atmos rendering are not measured.", style = MaterialTheme.typography.bodySmall)
+                Text(tr("Output rate, PCM depth, system mixer, bit-perfect playback and Atmos rendering are not measured."), style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        dismissButton = { if (onReload != null) TextButton({ onDismiss(); onReload() }) { Text("Reload track") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("Close")) } },
+        dismissButton = { if (onReload != null) TextButton({ onDismiss(); onReload() }) { Text(tr("Reload track")) } },
     )
 }
 
@@ -127,5 +127,5 @@ private fun PipelineFormat(audio: PlayedAudio?) {
 
 @Composable
 private fun PipelineValue(label: String, value: String) {
-    Text("$label: $value", style = MaterialTheme.typography.bodyMedium)
+    Text(tr("$label: $value"), style = MaterialTheme.typography.bodyMedium)
 }

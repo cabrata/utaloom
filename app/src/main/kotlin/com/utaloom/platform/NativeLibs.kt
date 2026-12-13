@@ -16,10 +16,19 @@ object NativeLibs {
     /** Returns null when libVLC is loadable, otherwise a user-facing message explaining how to fix it. */
     fun discoverVlc(): String? {
         vlcPath?.let { return null }
-        if (runCatching { tryDiscover() }.getOrDefault(false)) return null
-        // vlcj's JnaLibraryPathDirectoryProvider checks jna.library.path, so feed it our extra candidates one by one.
         val original = System.getProperty("jna.library.path")
+        // Give vlcj the Windows bundle before it walks PATH, which can take minutes
+        // on machines with large developer tool installations.
+        val preferred = if (isWindows) {
+            listOfNotNull(System.getProperty("compose.application.resources.dir"), System.getenv("VLC_PATH"))
+                .map(::File).firstOrNull { File(it, libName).isFile }
+        } else null
+        if (preferred != null) {
+            System.setProperty("jna.library.path", listOfNotNull(preferred.absolutePath, original).distinct().joinToString(File.pathSeparator))
+        }
+        if (runCatching { tryDiscover() }.getOrDefault(false)) return null
         for (dir in candidates()) {
+            if (dir == preferred) continue
             System.setProperty("jna.library.path", listOfNotNull(dir.path, original).joinToString(File.pathSeparator))
             if (runCatching { tryDiscover() }.getOrDefault(false)) return null
         }

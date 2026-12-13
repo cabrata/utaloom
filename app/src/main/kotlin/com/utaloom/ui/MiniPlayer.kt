@@ -44,7 +44,7 @@ fun MiniPlayer(onShowMain: () -> Unit) {
                             if (glass) Thumb(song?.thumbnail, artSize, glassShape(16.dp))
                             else Thumb(song?.thumbnail, artSize)
                             Column(Modifier.weight(1f)) {
-                                Text(song?.title ?: "Nothing playing", maxLines = if (short) 1 else 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                Text(tr(song?.title ?: "Nothing playing"), maxLines = if (short) 1 else 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                                 if (!glass || !song?.artistText.isNullOrBlank()) Text(song?.artistText.orEmpty(), maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     color = if (glass) MaterialTheme.colorScheme.onSurfaceVariant else LocalContentColor.current,
@@ -52,7 +52,7 @@ fun MiniPlayer(onShowMain: () -> Unit) {
                             }
                             if (glass) GlassPlayerButton(Icons.AutoMirrored.Filled.OpenInNew, "Show Utaloom",
                                 diameter = 44.dp, iconSize = 22.dp, onClick = onShowMain)
-                            else IconButton(onShowMain) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Show Utaloom") }
+                            else IconButton(onShowMain) { Icon(Icons.AutoMirrored.Filled.OpenInNew, tr("Show Utaloom")) }
                         }
                         MiniTimeline(guest, glass, gap = if (short) 4 else 8)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -67,12 +67,12 @@ fun MiniPlayer(onShowMain: () -> Unit) {
                                 val playIcon = if (s.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow
                                 val playLabel = if (s.isPlaying) "Pause" else "Play"
                                 IconButton({ song?.let(Library::toggleLike) }, enabled = song != null) { Icon(likeIcon, likeLabel) }
-                                IconButton(Player::previous, enabled = transportEnabled) { Icon(Icons.Default.SkipPrevious, "Previous") }
+                                IconButton(Player::previous, enabled = transportEnabled) { Icon(Icons.Default.SkipPrevious, tr("Previous")) }
                                 FilledIconButton(Player::playPause, Modifier.size(48.dp), enabled = transportEnabled) {
                                     if (s.isBuffering) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                                     else Icon(playIcon, playLabel)
                                 }
-                                IconButton({ Player.next() }, enabled = s.hasNext && !guest) { Icon(Icons.Default.SkipNext, "Next") }
+                                IconButton({ Player.next() }, enabled = s.hasNext && !guest) { Icon(Icons.Default.SkipNext, tr("Next")) }
                             }
                             val pinInteraction = rememberControlInteraction()
                             IconToggleButton(settings.miniPlayerAlwaysOnTop, {
@@ -81,7 +81,7 @@ fun MiniPlayer(onShowMain: () -> Unit) {
                             }, interactionSource = pinInteraction, modifier = if (glass) Modifier.size(48.dp)
                                 .background(if (settings.miniPlayerAlwaysOnTop) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f) else Color.Transparent, CircleShape)
                                 .desktopControl(pinInteraction, CircleShape) else Modifier) {
-                                Icon(Icons.Default.PushPin, "Always on top", tint = if (settings.miniPlayerAlwaysOnTop) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(Icons.Default.PushPin, tr("Always on top"), tint = if (settings.miniPlayerAlwaysOnTop) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -96,8 +96,8 @@ fun MiniPlayer(onShowMain: () -> Unit) {
                                 Slider(volume, { Player.setVolume((it * 100).toInt()) }, Modifier.weight(1f).semantics { contentDescription = "Mini player volume" })
                             }
                         }
-                        if (guest) Text("Host controls playback", style = MaterialTheme.typography.labelSmall)
-                        s.error?.let { Text(it, maxLines = 2, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                        if (guest) Text(tr("Host controls playback"), style = MaterialTheme.typography.labelSmall)
+                        s.error?.let { Text(tr(it), maxLines = 2, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     }
                 }
             }

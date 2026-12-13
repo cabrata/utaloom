@@ -34,7 +34,7 @@ internal data class RecognitionState(
     val busy get() = phase == RecognitionPhase.RECORDING || phase == RecognitionPhase.PROCESSING || phase == RecognitionPhase.SENDING
 }
 
-/** No device access or network until [start] receives explicit consent. History lives only in memory. */
+/** No device access or network until [start] receives explicit consent. */
 internal class RecognitionController(
     private val scope: CoroutineScope,
     private val settings: StateFlow<Settings>,
@@ -43,7 +43,13 @@ internal class RecognitionController(
         ShazamClient().use { it.recognize(signature, duration, checkAllowed) }
     },
 ) : AutoCloseable {
+    private var historyStore: com.utaloom.data.JsonStore<List<RecognitionResult>>? = null
     private val _state = MutableStateFlow(RecognitionState())
+
+    fun useHistory(store: com.utaloom.data.JsonStore<List<RecognitionResult>>) {
+        historyStore = store
+        _state.value = _state.value.copy(history = store.value)
+    }
     val state = _state.asStateFlow()
     private var active: Attempt? = null
     private var closed = false
@@ -100,6 +106,7 @@ internal class RecognitionController(
     @Synchronized
     fun clearHistory() {
         _state.value = _state.value.copy(history = emptyList(), result = null)
+        historyStore?.update { emptyList() }
     }
 
     @Synchronized
@@ -180,6 +187,7 @@ internal class RecognitionController(
             phase = RecognitionPhase.CANCELLED,
             message = "Offline mode enabled. Recording and recognition stopped.",
         ) else update(_state.value)
+        if (next.history != _state.value.history) historyStore?.update { next.history }
         _state.value = next.let {
             if (it.microphone == MicrophoneStatus.OPEN || it.microphone == MicrophoneStatus.NOT_CHECKED) it.copy(microphone = MicrophoneStatus.CLOSED) else it
         }

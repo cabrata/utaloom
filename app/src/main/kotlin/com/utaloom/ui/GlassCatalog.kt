@@ -56,7 +56,7 @@ internal fun GlassCatalogAction(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, null, Modifier.size(18.dp), tint = ink)
-        Text(label, style = MaterialTheme.typography.labelLarge,
+        Text(tr(label), style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected == true) FontWeight.Bold else FontWeight.Medium,
             color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (dropdown) Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp), tint = ink)
@@ -91,7 +91,7 @@ internal fun GlassCatalogPlay(onClick: () -> Unit, modifier: Modifier = Modifier
     ) {
         Icon(Icons.Default.PlayArrow, null, Modifier.size(22.dp))
         Spacer(Modifier.width(6.dp))
-        Text("Play", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(tr("Play"), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

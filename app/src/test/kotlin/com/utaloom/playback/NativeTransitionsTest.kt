@@ -486,7 +486,7 @@ class NativeTransitionsTest {
             val mediaType = Player::class.java.declaredClasses.single { it.simpleName == "ResolvedMedia" }
             val mediaConstructor = mediaType.declaredConstructors.single { !it.isSynthetic }.apply { isAccessible = true }
             val stream = MusicAddons.Stream(firstFile.absolutePath, "Fixture", "Test", codec = "pcm")
-            val media = mediaConstructor.newInstance(firstFile.absolutePath, emptyMap<String, String>(), stream, null, null)
+            val media = mediaConstructor.newInstance(firstFile.absolutePath, emptyMap<String, String>(), stream, null, null, null)
             val preparedType = Player::class.java.declaredClasses.single { it.simpleName == "PreparedTrack" }
             val constructor = preparedType.declaredConstructors.single { !it.isSynthetic }.apply { isAccessible = true }
             val next = constructor.newInstance(first, 0, engine, (field("generation") as AtomicLong).get(), media, PlaybackQuality(Stores.settings.value))

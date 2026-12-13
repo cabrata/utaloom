@@ -143,7 +143,7 @@ compose.desktop {
             vendor = "Utaloom"
             licenseFile.set(rootProject.file("LICENSE"))
             appResourcesRootDir.set(vlcBundleRoot)
-            modules("java.net.http", "java.sql", "jdk.unsupported", "java.naming", "jdk.security.auth")
+            modules("java.net.http", "jdk.httpserver", "java.sql", "jdk.unsupported", "java.naming", "jdk.security.auth")
             linux {
                 iconFile.set(project.file("icon.png"))
                 debMaintainer = "utaloom@caliph.dev"

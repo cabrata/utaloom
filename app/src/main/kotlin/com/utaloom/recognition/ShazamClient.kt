@@ -28,6 +28,7 @@ import java.net.URI
 import java.util.UUID
 
 /** Only service-returned metadata, never microphone samples or fingerprints. */
+@kotlinx.serialization.Serializable
 data class RecognitionResult(
     val trackId: String,
     val title: String,

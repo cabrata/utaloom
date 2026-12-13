@@ -98,11 +98,11 @@ fun MusicSourcesSettings() {
     }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("YouTube Music starts first. Add-ons are checked without stopping playback; a verified upgrade keeps your position. Source order breaks quality ties.",
+        Text(tr("YouTube Music starts first. Add-ons are checked without stopping playback; a verified upgrade keeps your position. Source order breaks quality ties."),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         StreamingPreferences(s)
-        if (s.offlineMode) Text("Offline mode: add-on checks, tests and adding links are paused. Only downloaded audio plays.", style = MaterialTheme.typography.bodyMedium)
-        if (addons.isEmpty()) Text("No add-ons configured. Add a server when online to request alternate formats.", style = MaterialTheme.typography.bodyMedium)
+        if (s.offlineMode) Text(tr("Offline mode: add-on checks, tests and adding links are paused. Only downloaded audio plays."), style = MaterialTheme.typography.bodyMedium)
+        if (addons.isEmpty()) Text(tr("No add-ons configured. Add a server when online to request alternate formats."), style = MaterialTheme.typography.bodyMedium)
         addons.forEachIndexed { i, addon ->
             key(addon.url) {
                 fun move(offset: Int) = save { list ->
@@ -115,9 +115,9 @@ fun MusicSourcesSettings() {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(addon.name, style = MaterialTheme.typography.titleMedium)
-                            Text(listOfNotNull(addon.version.takeIf { it.isNotBlank() }?.let { "v$it" }, if (addon.downloadsAllowed) "Downloads allowed" else "Streaming only").joinToString(" · "),
+                            Text(tr(listOfNotNull(addon.version.takeIf { it.isNotBlank() }?.let { "v$it" }, if (addon.downloadsAllowed) "Downloads allowed" else "Streaming only").joinToString(" · ")),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(when { s.offlineMode -> "Checks paused offline"; status == null -> "Checking…"; status.isEmpty() -> "Working"; else -> "Error: $status" }, style = MaterialTheme.typography.bodySmall,
+                            Text(tr(when { s.offlineMode -> "Checks paused offline"; status == null -> "Checking…"; status.isEmpty() -> "Working"; else -> "Error: $status" }), style = MaterialTheme.typography.bodySmall,
                                 color = if (!status.isNullOrEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         SettingsSwitch(addon.enabled, { on -> save { list -> list.map { if (it.url == addon.url) it.copy(enabled = on) else it } } },
@@ -128,7 +128,7 @@ fun MusicSourcesSettings() {
                             var open by remember { mutableStateOf(false) }
                             Box {
                                 OutlinedButton({ open = true }) {
-                                    Text("Requested: ${addon.qualities.firstOrNull { it.value == addon.quality }?.label ?: addon.quality.orEmpty()}")
+                                    Text(tr("Requested: ${addon.qualities.firstOrNull { it.value == addon.quality }?.label ?: addon.quality.orEmpty()}"))
                                     Icon(Icons.Default.ArrowDropDown, null)
                                 }
                                 DropdownMenu(open, { open = false }) {
@@ -141,10 +141,10 @@ fun MusicSourcesSettings() {
                                 }
                             }
                         } else {
-                            addon.quality?.let { Text("Requested: $it", style = MaterialTheme.typography.bodySmall) }
+                            addon.quality?.let { Text(tr("Requested: $it"), style = MaterialTheme.typography.bodySmall) }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton({ editingUrl = addon.url }) { Text("Edit / test") }
+                            TextButton({ editingUrl = addon.url }) { Text(tr("Edit / test")) }
                             Spacer(Modifier.weight(1f))
                             IconButton({ move(-1) }, enabled = i > 0) { Icon(Icons.Default.ArrowUpward, "Move ${addon.name} up") }
                             IconButton({ move(1) }, enabled = i < addons.lastIndex) { Icon(Icons.Default.ArrowDownward, "Move ${addon.name} down") }
@@ -158,12 +158,12 @@ fun MusicSourcesSettings() {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("YouTube Music", style = MaterialTheme.typography.titleMedium)
-                Text("Lossy · Full catalogue", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("Lossy · Full catalogue"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text("Always on", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("Always on"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(link, { link = it; addError = null }, Modifier.weight(1f), label = { Text("Add-on link") },
+            OutlinedTextField(link, { link = it; addError = null }, Modifier.weight(1f), label = { Text(tr("Add-on link")) },
                 placeholder = { Text("https://…/manifest.json") }, singleLine = true, isError = addError != null)
             OutlinedButton({
                 adding = true
@@ -180,9 +180,9 @@ fun MusicSourcesSettings() {
                         adding = false
                     }
                 }
-            }, enabled = !s.offlineMode && !adding && MusicAddons.normalizeUrl(link) != null) { Text(if (adding) "Adding…" else "Add") }
+            }, enabled = !s.offlineMode && !adding && MusicAddons.normalizeUrl(link) != null) { Text(tr(if (adding) "Adding…" else "Add")) }
         }
-        Text(addError ?: "Paste the HTTPS link of a BitChord-compatible add-on server. Links often contain an access token; keep them private.",
+        Text(tr(addError ?: "Paste the HTTPS link of a BitChord-compatible add-on server. Links often contain an access token; keep them private."),
             style = MaterialTheme.typography.bodySmall, color = if (addError == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
     }
 }
@@ -222,29 +222,29 @@ private fun AddonEditorDialog(addon: MusicAddon, offline: Boolean, onSave: (Musi
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit ${addon.name}") },
+        title = { Text(tr("Edit {0}", addon.name)) },
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(link, { link = it; feedback = null }, Modifier.fillMaxWidth(),
-                    label = { Text("Add-on link") }, singleLine = true, enabled = !testing, isError = failed && feedback != null)
-                Text("Links can contain access tokens. Copy only when you intend to share access.", style = MaterialTheme.typography.bodySmall)
-                if (offline) Text("Offline mode: testing and saving a changed link require a connection.")
-                if (testing) Text("Checking manifest and search…")
-                feedback?.let { Text(it, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) }
+                    label = { Text(tr("Add-on link")) }, singleLine = true, enabled = !testing, isError = failed && feedback != null)
+                Text(tr("Links can contain access tokens. Copy only when you intend to share access."), style = MaterialTheme.typography.bodySmall)
+                if (offline) Text(tr("Offline mode: testing and saving a changed link require a connection."))
+                if (testing) Text(tr("Checking manifest and search…"))
+                feedback?.let { Text(tr(it), color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ probe(save = false) }, enabled = !offline && !testing && MusicAddons.normalizeUrl(link) != null) { Text("Test") }
+                    OutlinedButton({ probe(save = false) }, enabled = !offline && !testing && MusicAddons.normalizeUrl(link) != null) { Text(tr("Test")) }
                     TextButton({
                         val base = MusicAddons.normalizeUrl(link) ?: return@TextButton
                         clipboard.setText(AnnotatedString("$base/manifest.json"))
                         failed = false
                         feedback = "Link copied"
-                    }, enabled = !testing && MusicAddons.normalizeUrl(link) != null) { Text("Copy link") }
+                    }, enabled = !testing && MusicAddons.normalizeUrl(link) != null) { Text(tr("Copy link")) }
                 }
             }
         },
         confirmButton = {
-            TextButton({ probe(save = true) }, enabled = !offline && !testing && MusicAddons.normalizeUrl(link) != null) { Text("Save") }
+            TextButton({ probe(save = true) }, enabled = !offline && !testing && MusicAddons.normalizeUrl(link) != null) { Text(tr("Save")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel")) } },
     )
 }

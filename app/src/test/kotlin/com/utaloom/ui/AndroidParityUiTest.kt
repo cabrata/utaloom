@@ -127,6 +127,59 @@ class AndroidParityUiTest {
     }
 
     @Test
+    fun switchInterfaceLanguageAndScheduleSleepWithoutChangingCatalog() {
+        val original = Stores.settings.value
+        try {
+            Stores.settings.update { Settings(offlineMode = true, contentLanguage = "en") }
+            Scene(1100, 860) { SettingsScreen(isMobile = false) }.use { ui ->
+                ui.click("Appearance")
+                ui.click("Interface language: English")
+                ui.click("Bahasa Indonesia")
+                ui.requireText("Bahasa antarmuka")
+                ui.requireText("Gaya aplikasi")
+                assertEquals("id", Stores.settings.value.interfaceLanguage)
+                assertEquals("en", Stores.settings.value.contentLanguage)
+                ui.capture("appearance-indonesia")
+                ui.click("Bahasa antarmuka: Bahasa Indonesia")
+                ui.click("English")
+                ui.requireText("App style")
+            }
+            Scene(900, 950) { AudioSettings() }.use { ui ->
+                ui.requireText("Automatic sleep timer")
+                ui.click("Schedule sleep timer")
+                assertTrue(Stores.settings.value.autoSleepEnabled)
+                ui.requireText("From: 22:00")
+                ui.requireText("Until: 05:00")
+                ui.requireText("Sleep after: 30 min")
+            }
+        } finally { Stores.settings.update { original } }
+    }
+
+    @Test
+    fun pinnedSongCanBeRemovedFromHomeAndSpotifyHasAnOfflineState() {
+        val original = Stores.library.value
+        val settings = Stores.settings.value
+        val song = Song("pinSong0001", "Home", listOf("Utaloom"))
+        val pin = com.utaloom.data.HomePin("song", com.utaloom.data.SavedRef(song.id, song.title), song)
+        try {
+            Stores.library.update { it.copy(speedDial = listOf(pin)) }
+            Stores.settings.update { it.copy(offlineMode = true, interfaceLanguage = "id") }
+            Scene(800, 600) { SpeedDial(Stores.library.value, false) }.use { ui ->
+                ui.requireText("Home")
+                ui.click("Lepas dari Speed Dial")
+                assertTrue(Stores.library.value.speedDial.isEmpty())
+            }
+            Scene(800, 600) { SpotifyScreen(null, "Spotify Library") }.use { ui ->
+                ui.requireText("Pustaka Spotify")
+                ui.requireText("Aktifkan mode online untuk mengakses Spotify.")
+            }
+        } finally {
+            Stores.settings.update { settings }
+            Stores.library.update { original }
+        }
+    }
+
+    @Test
     fun narrowSettingsCategorySearchAndAppearanceChoicesPersist() {
         val original = Stores.settings.value
         try {
@@ -917,7 +970,7 @@ class AndroidParityUiTest {
         }
         fun clickDescriptionPrefix(prefix: String) = clickNode(checkNotNull(nodes().firstOrNull {
             it.config.contains(SemanticsActions.OnClick) && labels(it).any { label -> label.startsWith(prefix) }
-        }))
+        }) { "Missing clickable $prefix in ${nodes().flatMap(::labels)}" })
         fun key(code: Int, modifiers: Int = 0) {
             for (type in listOf(KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)) {
                 val event = KeyEvent(keyboard, type, time / 1_000_000, modifiers, code, KeyEvent.CHAR_UNDEFINED).toComposeEvent()

@@ -37,20 +37,20 @@ fun IntegrationSettings() {
     var browserError by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("External integrations", style = MaterialTheme.typography.titleLarge)
+        Text(tr("External integrations"), style = MaterialTheme.typography.titleLarge)
         Text(
-            "Integrations are opt-in and disabled by default. Credentials are stored locally and hidden by default. Pending listens retry automatically for up to seven days (500 listens). Turning scrobbling off or disconnecting clears that service's pending listens.",
+            tr("Integrations are opt-in and disabled by default. Credentials are stored locally and hidden by default. Pending listens retry automatically for up to seven days (500 listens). Turning scrobbling off or disconnecting clears that service's pending listens."),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         if (s.offlineMode) {
-            Text("Offline mode: Last.fm and ListenBrainz requests paused. Pending listens stay saved.",
+            Text(tr("Offline mode: Last.fm and ListenBrainz requests paused. Pending listens stay saved."),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Show sensitive credentials", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(tr("Show sensitive credentials"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             SettingsSwitch(checked = showSecrets, onCheckedChange = { showSecrets = it },
                 modifier = Modifier.semantics { contentDescription = "Show sensitive credentials" })
         }
@@ -61,9 +61,9 @@ fun IntegrationSettings() {
         Text("Last.fm", style = MaterialTheme.typography.titleMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Enable Last.fm scrobbling", style = MaterialTheme.typography.bodyMedium)
-                Text("Status: $lastFmStatus", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(if (lastFmPending == 0) "No pending listens" else "Pending listens: $lastFmPending", style = MaterialTheme.typography.bodySmall)
+                Text(tr("Enable Last.fm scrobbling"), style = MaterialTheme.typography.bodyMedium)
+                Text(tr("Status: $lastFmStatus"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr(if (lastFmPending == 0) "No pending listens" else "Pending listens: $lastFmPending"), style = MaterialTheme.typography.bodySmall)
             }
             SettingsSwitch(
                 checked = s.lastFmEnabled,
@@ -75,7 +75,7 @@ fun IntegrationSettings() {
         OutlinedTextField(
             value = s.lastFmApiKey,
             onValueChange = { value -> Stores.settings.update { it.copy(lastFmApiKey = value.trim()) } },
-            label = { Text("API Key") },
+            label = { Text(tr("API Key")) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             visualTransformation = if (showSecrets) VisualTransformation.None else PasswordVisualTransformation()
@@ -84,14 +84,14 @@ fun IntegrationSettings() {
         OutlinedTextField(
             value = s.lastFmSecret,
             onValueChange = { value -> Stores.settings.update { it.copy(lastFmSecret = value.trim()) } },
-            label = { Text("Shared Secret") },
+            label = { Text(tr("Shared Secret")) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             visualTransformation = if (showSecrets) VisualTransformation.None else PasswordVisualTransformation()
         )
 
         if (s.lastFmUsername.isNotBlank()) {
-            Text("Signed in as: ${s.lastFmUsername}", style = MaterialTheme.typography.bodySmall)
+            Text(tr("Signed in as: ${s.lastFmUsername}"), style = MaterialTheme.typography.bodySmall)
         }
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -131,16 +131,16 @@ fun IntegrationSettings() {
             OutlinedButton(onClick = { Scrobbling.retryPending("lastfm") },
                 enabled = !s.offlineMode && s.lastFmEnabled && lastFmConfigured(s) && lastFmPending > 0,
                 modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Retry pending listens")
+                Text(tr("Retry pending listens"))
             }
             if (s.lastFmSessionKey.isNotBlank()) {
                 TextButton(onClick = Scrobbling::disconnectLastFm, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Disconnect")
+                    Text(tr("Disconnect"))
                 }
             }
         }
-        if (lastFmBusy) Text("Contacting Last.fm...", style = MaterialTheme.typography.bodySmall)
-        if (browserError) Text("Could not open your browser. Check the system default browser, then authorize again.",
+        if (lastFmBusy) Text(tr("Contacting Last.fm..."), style = MaterialTheme.typography.bodySmall)
+        if (browserError) Text(tr("Could not open your browser. Check the system default browser, then authorize again."),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         // endregion
 
@@ -150,9 +150,9 @@ fun IntegrationSettings() {
         Text("ListenBrainz", style = MaterialTheme.typography.titleMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Enable ListenBrainz scrobbling", style = MaterialTheme.typography.bodyMedium)
-                Text("Status: $listenBrainzStatus", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(if (listenBrainzPending == 0) "No pending listens" else "Pending listens: $listenBrainzPending", style = MaterialTheme.typography.bodySmall)
+                Text(tr("Enable ListenBrainz scrobbling"), style = MaterialTheme.typography.bodyMedium)
+                Text(tr("Status: $listenBrainzStatus"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr(if (listenBrainzPending == 0) "No pending listens" else "Pending listens: $listenBrainzPending"), style = MaterialTheme.typography.bodySmall)
             }
             SettingsSwitch(
                 checked = s.listenBrainzEnabled,
@@ -164,7 +164,7 @@ fun IntegrationSettings() {
         OutlinedTextField(
             value = s.listenBrainzToken,
             onValueChange = { token -> Stores.settings.update { it.copy(listenBrainzToken = token.trim()) } },
-            label = { Text("User Token") },
+            label = { Text(tr("User Token")) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             visualTransformation = if (showSecrets) VisualTransformation.None else PasswordVisualTransformation()
@@ -179,21 +179,21 @@ fun IntegrationSettings() {
                 enabled = !s.offlineMode && !listenBrainzBusy && integrationCredentialValid(s.listenBrainzToken),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Validate token")
+                Text(tr("Validate token"))
             }
 
             OutlinedButton(onClick = { Scrobbling.retryPending("listenbrainz") },
                 enabled = !s.offlineMode && s.listenBrainzEnabled && integrationCredentialValid(s.listenBrainzToken) && listenBrainzPending > 0,
                 modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Retry pending listens")
+                Text(tr("Retry pending listens"))
             }
             if (s.listenBrainzToken.isNotBlank()) {
                 TextButton(onClick = Scrobbling::clearListenBrainzToken, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Clear token")
+                    Text(tr("Clear token"))
                 }
             }
         }
-        if (listenBrainzBusy) Text("Validating ListenBrainz token...", style = MaterialTheme.typography.bodySmall)
+        if (listenBrainzBusy) Text(tr("Validating ListenBrainz token..."), style = MaterialTheme.typography.bodySmall)
         // endregion
 
         HorizontalDivider()
@@ -202,8 +202,8 @@ fun IntegrationSettings() {
         Text("Discord Rich Presence", style = MaterialTheme.typography.titleMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Enable Discord presence", style = MaterialTheme.typography.bodyMedium)
-                Text("Status: $discordStatus", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("Enable Discord presence"), style = MaterialTheme.typography.bodyMedium)
+                Text(tr("Status: $discordStatus"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             SettingsSwitch(
                 checked = s.discordEnabled,

@@ -1,5 +1,11 @@
 package com.utaloom.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -8,6 +14,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -71,7 +78,9 @@ internal fun GlassChrome(
     Box(modifier.shadow(8.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.11f),
         spotColor = Color.Black.copy(alpha = 0.14f)).clip(shape).background(colors.surface)
         .border(0.75.dp, rim, shape)) {
-        artwork?.draw(Modifier.matchParentSize(), 1f)
+        Crossfade(artwork, modifier = Modifier.matchParentSize(), animationSpec = tween(480), label = "Glass artwork") { art ->
+            art?.draw(Modifier.fillMaxSize().blur(14.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded), 1f)
+        }
         Box(Modifier.matchParentSize().background(colors.surfaceContainer.copy(alpha = GlassScrimAlpha)).background(highlight))
         content()
     }
@@ -83,9 +92,9 @@ private class GlassFocusInput {
 private val LocalGlassFocusInput = staticCompositionLocalOf<GlassFocusInput?> { null }
 
 @Composable
-internal fun GlassFocusScope(content: @Composable () -> Unit) {
+internal fun GlassFocusScope(enabled: Boolean = true, content: @Composable () -> Unit) {
     val input = remember { GlassFocusInput() }
-    CompositionLocalProvider(LocalGlassFocusInput provides input) {
+    CompositionLocalProvider(LocalGlassFocusInput provides input.takeIf { enabled }) {
         Box(Modifier.onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown) input.pointerTarget.value = null
             false
@@ -128,7 +137,12 @@ internal fun Modifier.desktopControl(
     val colors = MaterialTheme.colorScheme
     if (!enabled) return this
     var result = pointerHoverIcon(PointerIcon.Hand)
-    if (pressed || hovered) result = result.background(colors.onSurface.copy(alpha = if (pressed) 0.14f else 0.07f), shape)
+    if (isUtaloomGlass) {
+        val scale by animateFloatAsState(if (pressed) 0.964f else if (hovered) 1.018f else 1f, tween(140), label = "Glass response")
+        val alpha by animateFloatAsState(if (pressed) 0.14f else if (hovered) 0.08f else 0f, tween(180), label = "Glass reflection")
+        result = result.graphicsLayer { scaleX = scale; scaleY = scale }
+            .background(Brush.linearGradient(listOf(colors.onSurface.copy(alpha = alpha), Color.Transparent)), shape)
+    } else if (pressed || hovered) result = result.background(colors.onSurface.copy(alpha = if (pressed) 0.14f else 0.07f), shape)
     return result.glassFocusBorder(interaction, shape, focusColor)
 }
 

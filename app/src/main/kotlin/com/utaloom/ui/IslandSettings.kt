@@ -135,10 +135,10 @@ fun IslandSettings(
         MonitorSetting(settings.dynamicIslandMonitor, monitors, onMonitorChange)
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Drag the small handle at the top of the island to move it.", Modifier.weight(1f),
+            Text(tr("Drag the small handle at the top of the island to move it."), Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (settings.dynamicIslandAnchor != null && onResetPosition != null) {
-                OutlinedButton(onClick = onResetPosition) { Text("Reset position") }
+                OutlinedButton(onClick = onResetPosition) { Text(tr("Reset position")) }
             }
         }
         Column(
@@ -146,9 +146,9 @@ fun IslandSettings(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             val offset = settings.dynamicIslandTopOffset.coerceIn(0, 64)
-            Text("Top offset: $offset px", style = MaterialTheme.typography.titleMedium)
+            Text(tr("Top offset: $offset px"), style = MaterialTheme.typography.titleMedium)
             Text(
-                "Move the overlay down from the top edge of its monitor.",
+                tr("Move the overlay down from the top edge of its monitor."),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -182,8 +182,8 @@ private fun IslandSettingToggle(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr(title), style = MaterialTheme.typography.titleMedium)
+            Text(tr(description), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         SettingsSwitch(checked, onCheckedChange = null)
     }
@@ -209,7 +209,7 @@ private fun MonitorSetting(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Monitor", style = MaterialTheme.typography.titleMedium)
             Text(
-                if (selectedId == "active") "Follow the window currently in use." else "Choose where the overlay appears.",
+                tr(if (selectedId == "active") "Follow the window currently in use." else "Choose where the overlay appears."),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -219,7 +219,7 @@ private fun MonitorSetting(
                 onClick = { open = true },
                 modifier = Modifier.semantics { contentDescription = "Monitor: $selectedLabel" },
             ) {
-                Text(selectedLabel)
+                Text(tr(selectedLabel))
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null)
             }
             DropdownMenu(open, onDismissRequest = { open = false }) {

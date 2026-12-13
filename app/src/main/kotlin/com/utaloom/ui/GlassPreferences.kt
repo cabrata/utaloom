@@ -34,7 +34,7 @@ private val LocalGroupedPreference = staticCompositionLocalOf { false }
 internal fun GlassPreferenceGroup(title: String, withIcons: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp - scrollBarReserve, top = 16.dp)) {
-        Text(title, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 7.dp).semantics { heading() },
+        Text(tr(title), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 7.dp).semantics { heading() },
             style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         Box(Modifier.fillMaxWidth().clip(GlassGroupShape).background(colors.surfaceContainer)) {
             // Opaque cells expose this strip only through their single-pixel gaps. Conditional
@@ -77,9 +77,9 @@ internal fun GlassPreferenceRow(
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) colors.onSurface else colors.onSurfaceVariant)
+            Text(tr(title), style = MaterialTheme.typography.bodyLarge, color = if (enabled) colors.onSurface else colors.onSurfaceVariant)
             if (description.isNotBlank()) {
-                Text(description, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                Text(tr(description), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             }
         }
         Spacer(Modifier.width(8.dp))

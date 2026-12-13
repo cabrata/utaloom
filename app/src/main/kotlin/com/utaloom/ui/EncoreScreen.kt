@@ -25,6 +25,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.utaloom.data.*
 import com.utaloom.playback.Player
+import com.utaloom.playback.previewEncore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import com.utaloom.together.ListenTogether
 import com.utaloom.together.Role
 import java.awt.Font
@@ -105,17 +108,17 @@ fun EncoreScreen() {
         }
     }.focusRequester(focus).focusable().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton({ Nav.back() }, modifier = Modifier.encoreControl()) { Text("Close Encore") }
+            TextButton({ Nav.back() }, modifier = Modifier.encoreControl()) { Text(tr("Close Encore")) }
             Text("Encore", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.align(Alignment.CenterVertically))
             if (year != null) Box {
-                OutlinedButton({ yearMenu = true }, modifier = Modifier.encoreControl()) { Text("Recorded year: $year") }
+                OutlinedButton({ yearMenu = true }, modifier = Modifier.encoreControl()) { Text(tr("Recorded year: $year")) }
                 DropdownMenu(yearMenu, { yearMenu = false }) {
                     years.forEach { recordedYear -> DropdownMenuItem(text = { Text("$recordedYear") }, modifier = Modifier.encoreControl(),
                         onClick = { selectedYear = recordedYear; yearMenu = false; feedback = null }) }
                 }
             }
         }
-        if (settings.pauseHistory) Text("Listening history is paused. Encore uses saved records only; no new listening time is recorded.", style = MaterialTheme.typography.bodyMedium)
+        if (settings.pauseHistory) Text(tr("Listening history is paused. Encore uses saved records only; no new listening time is recorded."), style = MaterialTheme.typography.bodyMedium)
         if (year == null) {
             EmptyBox("No recorded years yet. Play music with listening history enabled. Encore needs dated, measured playback; lifetime play counts cannot recreate past years.")
             return@Column
@@ -129,7 +132,7 @@ fun EncoreScreen() {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator()
-                    Text("Reading measured listening records for $year…")
+                    Text(tr("Reading measured listening records for {0}…", year))
                 }
             }
             return@Column
@@ -138,9 +141,33 @@ fun EncoreScreen() {
             EmptyBox("No eligible listening records for $year. Hide explicit includes only known, non-explicit tracks; older daily totals and tracks without metadata cannot pass this filter.")
             return@Column
         }
-        Text("${panel + 1} / ${encorePanels.size} · ${encorePanels[panel]}", style = MaterialTheme.typography.labelLarge,
+        Text("${panel + 1} / ${encorePanels.size} · ${tr(encorePanels[panel])}", style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
-        // One solid stage contains the story, rather than stacked cards or timed reveals.
+        var playing by remember(year) { mutableStateOf(false) }
+        var muted by remember { mutableStateOf(false) }
+        val candidates = current.tracks.mapNotNull { it.song }
+        val soundtrack = playing && !muted && together.role == Role.NONE && candidates.isNotEmpty()
+        val track = if (soundtrack) candidates[panel % candidates.size] else null
+        if (soundtrack) DisposableEffect(year) {
+            val initial = Player.state.value
+            if (initial.isPlaying) Player.pause()
+            onDispose {
+                val state = Player.state.value
+                if (initial.isPlaying && state.current?.id == initial.current?.id && !state.isPlaying &&
+                    !state.isBuffering && !Player.remoteControlled && Player.hooks == null) Player.play()
+            }
+        }
+        LaunchedEffect(playing, panel, track?.id, settings.offlineMode) {
+            if (!playing) return@LaunchedEffect
+            val start = System.nanoTime()
+            if (track != null) {
+                try { withTimeoutOrNull(16_000) { previewEncore(track, settings.offlineMode) } }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* Continue the story if a clip is unavailable. */ }
+            }
+            delay((10_000L - (System.nanoTime() - start) / 1_000_000L).coerceAtLeast(0))
+            if (panel == encorePanels.lastIndex) playing = false else panel++
+        }
         MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(
             primary = EncoreCoral, onPrimary = EncoreInk, surface = EncorePlum, onSurface = EncorePaper,
             onSurfaceVariant = EncorePaper, outline = EncoreCoral, secondaryContainer = EncoreInk, onSecondaryContainer = EncorePaper,
@@ -151,16 +178,16 @@ fun EncoreScreen() {
                         EncoreStory(current, panel)
                         if (panel == 2 && current.tracks.any { it.song != null }) {
                             val canPlay = together.role != Role.GUEST
-                            Button({ Player.playQueue(current.tracks.mapNotNull { it.song }, title = "Encore $year") }, enabled = canPlay,
-                                modifier = Modifier.encoreControl(canPlay)) { Text("Play recorded top tracks") }
-                            if (!canPlay) Text("Listen Together host controls playback.", style = MaterialTheme.typography.bodySmall)
+                            Button({ playing = false; Player.playQueue(current.tracks.mapNotNull { it.song }, title = "Encore $year") }, enabled = canPlay,
+                                modifier = Modifier.encoreControl(canPlay)) { Text(tr("Play recorded top tracks")) }
+                            if (!canPlay) Text(tr("Listen Together host controls playback."), style = MaterialTheme.typography.bodySmall)
                         }
                         if (panel == encorePanels.lastIndex) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton({
                                     try { clipboard.setText(AnnotatedString(encoreSummaryText(current))); feedback = "Summary copied. Paste it into the app you want to share with." }
                                     catch (_: Exception) { feedback = "Could not copy summary. Try again." }
-                                }, modifier = Modifier.encoreControl()) { Text("Copy summary") }
+                                }, modifier = Modifier.encoreControl()) { Text(tr("Copy summary")) }
                                 Button({
                                     saving = true
                                     feedback = null
@@ -170,25 +197,31 @@ fun EncoreScreen() {
                                         catch (_: Exception) { feedback = "Could not save summary PNG. Check folder permissions and try again. Existing files were not changed." }
                                         finally { saving = false }
                                     }
-                                }, enabled = !saving, modifier = Modifier.encoreControl(!saving)) { Text(if (saving) "Saving summary…" else "Save summary PNG") }
+                                }, enabled = !saving, modifier = Modifier.encoreControl(!saving)) { Text(tr(if (saving) "Saving summary…" else "Save summary PNG")) }
                             }
-                            Text("Export stays local. Share the saved PNG or copied text using an app you choose.", style = MaterialTheme.typography.bodySmall)
-                            feedback?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                            Text(tr("Export stays local. Share the saved PNG or copied text using an app you choose."), style = MaterialTheme.typography.bodySmall)
+                            feedback?.let { Text(tr(it), style = MaterialTheme.typography.bodyMedium) }
                         }
                     }
                 }
             }
         }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ panel = (panel - 1).coerceAtLeast(0) }, enabled = panel > 0, modifier = Modifier.encoreControl(panel > 0)) { Text("Previous story") }
-            Button({ panel = (panel + 1).coerceAtMost(encorePanels.lastIndex) }, enabled = panel < encorePanels.lastIndex, modifier = Modifier.encoreControl(panel < encorePanels.lastIndex)) { Text("Next story") }
-            Text("Left / Right: stories. Escape: close. No auto-advance or soundtrack.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.CenterVertically))
+            OutlinedButton({ panel = (panel - 1).coerceAtLeast(0) }, enabled = panel > 0, modifier = Modifier.encoreControl(panel > 0)) { Text(tr("Previous story")) }
+            Button({ panel = (panel + 1).coerceAtMost(encorePanels.lastIndex) }, enabled = panel < encorePanels.lastIndex, modifier = Modifier.encoreControl(panel < encorePanels.lastIndex)) { Text(tr("Next story")) }
+            FilledTonalButton({
+                if (!playing && panel == encorePanels.lastIndex) panel = 0
+                playing = !playing
+            }, modifier = Modifier.encoreControl()) { Text(tr(if (playing) "Pause stories" else "Play stories")) }
+            if (candidates.isNotEmpty() && together.role == Role.NONE) {
+                TextButton({ muted = !muted }, modifier = Modifier.encoreControl()) { Text(tr(if (muted) "Enable clips" else "Mute clips")) }
+            }
         }
     }
 }
 
 @Composable
-private fun EncoreHeading(text: String) = Text(text, style = MaterialTheme.typography.headlineLarge,
+private fun EncoreHeading(text: String) = Text(tr(text), style = MaterialTheme.typography.headlineLarge,
     fontWeight = FontWeight.Black, modifier = Modifier.semantics { heading() })
 
 @Composable
@@ -196,16 +229,16 @@ private fun EncoreStory(recap: EncoreRecap, panel: Int) {
     when (panel) {
         0 -> {
             Text("Utaloom", color = EncoreCoral, style = MaterialTheme.typography.titleLarge)
-            EncoreHeading("Your ${recap.year}, on record.")
+            EncoreHeading(tr("Your {0}, on record.", recap.year))
             Text("Encore", style = MaterialTheme.typography.displayLarge, fontWeight = FontWeight.Black)
-            Text("The tracks, artists and days you spent listening. Every number comes from measured playback in this calendar year.", style = MaterialTheme.typography.titleMedium)
+            Text(tr("The tracks, artists and days you spent listening. Every number comes from measured playback in this calendar year."), style = MaterialTheme.typography.titleMedium)
             Text(encoreSourceNote(recap), style = MaterialTheme.typography.bodyMedium)
         }
         1 -> {
             EncoreHeading("Time with your music")
             Text(encoreDuration(recap.totalMs), style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Black, color = EncoreCoral)
-            Text("Across ${recap.days.size} recorded listening days in ${recap.year}.", style = MaterialTheme.typography.titleLarge)
-            Text("Active playback only, not track duration multiplied by play count. Days without records stay out of the totals.")
+            Text(tr("Across {0} recorded listening days in {1}.", recap.days.size, recap.year), style = MaterialTheme.typography.titleLarge)
+            Text(tr("Active playback only, not track duration multiplied by play count. Days without records stay out of the totals."))
             Text(encoreSourceNote(recap), style = MaterialTheme.typography.bodyMedium)
         }
         2 -> {
@@ -214,19 +247,19 @@ private fun EncoreStory(recap: EncoreRecap, panel: Int) {
                 top.song?.let { Thumb(it.thumbnail, 160.dp) }
                 Text(top.song?.title ?: "Unknown song (${top.id})", style = MaterialTheme.typography.headlineMedium, color = EncoreCoral)
             }
-            if (recap.tracks.isEmpty()) Text("Track rankings unavailable. This year has daily totals only, not dated per-track records.")
+            if (recap.tracks.isEmpty()) Text(tr("Track rankings unavailable. This year has daily totals only, not dated per-track records."))
             recap.tracks.take(5).forEachIndexed { index, track ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("${index + 1}. ${track.song?.title ?: "Unknown song (${track.id})"}", style = MaterialTheme.typography.titleLarge)
+                    Text(tr("${index + 1}. ${track.song?.title ?: "Unknown song (${track.id})"}"), style = MaterialTheme.typography.titleLarge)
                     track.song?.artistText?.takeIf { it.isNotBlank() }?.let { Text(it) }
                     Text(encoreDuration(track.listenedMs), color = EncoreCoral)
                 }
             }
-            Text("Ranked only by dated, measured track time. Missing song metadata remains unknown; older daily-only time cannot affect this ranking.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("Ranked only by dated, measured track time. Missing song metadata remains unknown; older daily-only time cannot affect this ranking."), style = MaterialTheme.typography.bodySmall)
         }
         3 -> {
             EncoreHeading("Artists in your year")
-            if (recap.artists.isEmpty()) Text("Artist rankings unavailable. Dated track records with credited artists are needed; daily totals cannot identify artists.")
+            if (recap.artists.isEmpty()) Text(tr("Artist rankings unavailable. Dated track records with credited artists are needed; daily totals cannot identify artists."))
             recap.artists.take(5).forEachIndexed { index, artist ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("${index + 1}. ${artist.name}", style = if (index == 0) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
@@ -234,27 +267,27 @@ private fun EncoreStory(recap: EncoreRecap, panel: Int) {
                     Text(encoreDuration(artist.listenedMs))
                 }
             }
-            Text("Each credited artist receives the track's full measured time. Artist totals overlap, so do not add them together.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("Each credited artist receives the track's full measured time. Artist totals overlap, so do not add them together."), style = MaterialTheme.typography.bodySmall)
         }
         4 -> {
             EncoreHeading("Days filled with music")
             recap.days.firstOrNull()?.let { top ->
                 Text(top.date.toString(), style = MaterialTheme.typography.headlineMedium, color = EncoreCoral)
-                Text("Your most listened day, ${encoreDuration(top.listenedMs)} measured.", style = MaterialTheme.typography.titleLarge)
+                Text(tr("Your most listened day, {0} measured.", encoreDuration(top.listenedMs)), style = MaterialTheme.typography.titleLarge)
             }
             recap.days.take(5).forEachIndexed { index, day -> Text("${index + 1}. ${day.date} · ${encoreDuration(day.listenedMs)}", style = MaterialTheme.typography.titleMedium) }
-            Text("Calendar dates as recorded on this device. Equal totals sort by date. No hourly habits or streaks are inferred.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("Calendar dates as recorded on this device. Equal totals sort by date. No hourly habits or streaks are inferred."), style = MaterialTheme.typography.bodySmall)
         }
         else -> {
             Text("Utaloom", color = EncoreCoral, style = MaterialTheme.typography.titleLarge)
             EncoreHeading("Encore ${recap.year}")
             Text(encoreDuration(recap.totalMs), color = EncoreCoral, style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Black)
-            Text("${recap.days.size} recorded days · ${recap.tracks.size} tracks with dated time", style = MaterialTheme.typography.titleMedium)
-            Text("Top tracks", style = MaterialTheme.typography.titleLarge)
-            if (recap.tracks.isEmpty()) Text("Unavailable: only daily totals recorded.")
-            recap.tracks.take(5).forEachIndexed { index, track -> Text("${index + 1}. ${track.song?.title ?: "Unknown song (${track.id})"} · ${encoreDuration(track.listenedMs)}") }
-            Text("Top artists", style = MaterialTheme.typography.titleLarge)
-            if (recap.artists.isEmpty()) Text("Unavailable: no credited artists in dated track records.")
+            Text(tr("{0} recorded days · {1} tracks with dated time", recap.days.size, recap.tracks.size), style = MaterialTheme.typography.titleMedium)
+            Text(tr("Top tracks"), style = MaterialTheme.typography.titleLarge)
+            if (recap.tracks.isEmpty()) Text(tr("Unavailable: only daily totals recorded."))
+            recap.tracks.take(5).forEachIndexed { index, track -> Text(tr("${index + 1}. ${track.song?.title ?: "Unknown song (${track.id})"} · ${encoreDuration(track.listenedMs)}")) }
+            Text(tr("Top artists"), style = MaterialTheme.typography.titleLarge)
+            if (recap.artists.isEmpty()) Text(tr("Unavailable: no credited artists in dated track records."))
             recap.artists.take(5).forEachIndexed { index, artist -> Text("${index + 1}. ${artist.name} · ${encoreDuration(artist.listenedMs)}") }
             Text(encoreSourceNote(recap), style = MaterialTheme.typography.bodySmall)
         }

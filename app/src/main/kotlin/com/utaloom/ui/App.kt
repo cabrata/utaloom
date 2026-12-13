@@ -175,7 +175,7 @@ fun UtaloomApp(
                                         importing?.takeIf { it.background }?.let { p ->
                                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 ImportProgress(p, Modifier.weight(1f))
-                                                TextButton(PlaylistImports::cancel) { Text("Cancel") }
+                                                TextButton(PlaylistImports::cancel) { Text(tr("Cancel")) }
                                             }
                                         }
                                         Box(Modifier.weight(1f)) { screenContent() }
@@ -260,7 +260,7 @@ private fun GlassNavItem(
             }.padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(icon, null, Modifier.size(22.dp), tint = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant)
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+            Text(tr(label), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -283,7 +283,7 @@ private fun GlassNavItem(
                 Icon(icon, label, Modifier.size(22.dp), tint = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant)
             }
         }
-        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        Text(tr(label), style = MaterialTheme.typography.labelSmall, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = if (selected) colors.onSurface else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -339,7 +339,7 @@ private fun AppNavigation(rail: Boolean, searchActive: Boolean, expanded: Boolea
                 }, icon = {
                     val badge = if (screen == Screen.Together) lt.joinRequests.size + lt.suggestions.size else 0
                     BadgedBox(badge = { if (badge > 0) Badge { Text("$badge") } }) { Icon(icon, label) }
-                }, label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }, alwaysShowLabel = true,
+                }, label = { Text(tr(label), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }, alwaysShowLabel = true,
                     modifier = Modifier.desktopControl(interaction), interactionSource = interaction)
             }
         }
@@ -404,17 +404,17 @@ private fun TopBar(
         }
         if (title != null) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+            Text(tr(title), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
             if (home) {
                 val historyInteraction = rememberControlInteraction()
                 IconButton({ Nav.go(Screen.SongList("History", "history")) }, Modifier.headerButton().desktopControl(historyInteraction), interactionSource = historyInteraction) {
-                    Icon(Icons.Default.History, "History")
+                    Icon(Icons.Default.History, tr("History"))
                 }
             }
             if (title != "Explore") {
                 val exploreInteraction = rememberControlInteraction()
                 IconButton(onOpenExplore, Modifier.headerButton().desktopControl(exploreInteraction), interactionSource = exploreInteraction) {
-                    Icon(Icons.Default.Explore, "Trending and explore")
+                    Icon(Icons.Default.Explore, tr("Trending and explore"))
                 }
             }
             AccountButton(settings.accountAvatar, settings.accountName, onOpenSettings)
@@ -423,7 +423,7 @@ private fun TopBar(
             if (Nav.stack.size > 1) {
                 val interaction = rememberControlInteraction()
                 IconButton({ Nav.back() }, enabled = Nav.stack.size > 1, interactionSource = interaction,
-                    modifier = Modifier.size(48.dp).desktopControl(interaction, enabled = Nav.stack.size > 1)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    modifier = Modifier.size(48.dp).desktopControl(interaction, enabled = Nav.stack.size > 1)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) }
             }
             BoxWithConstraints(Modifier.weight(1f)) {
                 val searchWidth = maxWidth
@@ -432,10 +432,10 @@ private fun TopBar(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it; focused = true; onSearchFocus(); selectedSuggestion = -1 },
-                    label = { Text(if (settings.offlineMode) "Search downloads" else "Search music", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    placeholder = { Text(if (settings.offlineMode) "Downloaded songs and artists" else if (compact) "Songs, albums, artists" else "Songs, albums, artists, podcasts") },
+                    label = { Text(tr(if (settings.offlineMode) "Search downloads" else "Search music"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    placeholder = { Text(tr(if (settings.offlineMode) "Downloaded songs and artists" else if (compact) "Songs, albums, artists" else "Songs, albums, artists, podcasts")) },
                     leadingIcon = { Icon(Icons.Default.Search, null) },
-                    trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Icon(Icons.Default.Close, "Clear search") } },
+                    trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Icon(Icons.Default.Close, tr("Clear search")) } },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { submit(query) }),
@@ -471,7 +471,7 @@ private fun TopBar(
             }
             val recognitionInteraction = rememberControlInteraction()
             IconButton(onOpenRecognition, Modifier.size(48.dp).desktopControl(recognitionInteraction), interactionSource = recognitionInteraction) {
-                Icon(Icons.Default.Mic, "Recognize music")
+                Icon(Icons.Default.Mic, tr("Recognize music"))
             }
             if (title == null && (!compact || Nav.stack.size <= 1)) AccountButton(settings.accountAvatar, settings.accountName, onOpenSettings)
         }
@@ -494,9 +494,9 @@ private fun OfflineNotice(compact: Boolean) {
         .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Default.WifiOff, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(if (compact) "Offline mode" else "Offline mode. Play downloaded music or use your local library.",
+        Text(tr(if (compact) "Offline mode" else "Offline mode. Play downloaded music or use your local library."),
             Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        TextButton({ Nav.go(Screen.SongList("Downloads", "downloads")) }, Modifier.desktopControl(interaction), interactionSource = interaction) { Text("Downloads") }
+        TextButton({ Nav.go(Screen.SongList("Downloads", "downloads")) }, Modifier.desktopControl(interaction), interactionSource = interaction) { Text(tr("Downloads")) }
     }
 }
 
@@ -512,6 +512,7 @@ private fun Content() {
         Screen.Recognition -> RecognitionScreen()
         Screen.Stats, Screen.Statistics -> StatsScreen()
         Screen.Encore -> EncoreScreen()
+        is Screen.Spotify -> key(s.id) { SpotifyScreen(s.id, s.title) }
         is Screen.Search -> SearchScreen(s.query)
         is Screen.Album -> AlbumScreen(s.browseId)
         is Screen.Artist -> ArtistScreen(s.browseId)

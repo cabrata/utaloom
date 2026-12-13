@@ -36,43 +36,43 @@ fun StatsScreen() {
     VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item { SectionTitle("Listening statistics") }
         item {
-            FilledTonalButton({ Nav.go(Screen.Encore) }, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).encoreControl()) { Text("Encore · your recorded years") }
+            FilledTonalButton({ Nav.go(Screen.Encore) }, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).encoreControl()) { Text(tr("Encore · your recorded years")) }
         }
         item {
             FlowRow(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column { Text(hours(stats.totalMs), style = MaterialTheme.typography.headlineMedium); Text("Actual listening time") }
-                Column { Text("${stats.plays}", style = MaterialTheme.typography.headlineMedium); Text("Recorded plays") }
-                Column { Text("${stats.songs.size}", style = MaterialTheme.typography.headlineMedium); Text("Songs heard") }
+                Column { Text(hours(stats.totalMs), style = MaterialTheme.typography.headlineMedium); Text(tr("Actual listening time")) }
+                Column { Text("${stats.plays}", style = MaterialTheme.typography.headlineMedium); Text(tr("Recorded plays")) }
+                Column { Text("${stats.songs.size}", style = MaterialTheme.typography.headlineMedium); Text(tr("Songs heard")) }
             }
-            Text("Hours count only measured active playback since tracking was enabled. Older play counts do not add estimated listening time. Each credited artist receives a song's full time, so artist totals overlap.",
+            Text(tr("Hours count only measured active playback since tracking was enabled. Older play counts do not add estimated listening time. Each credited artist receives a song's full time, so artist totals overlap."),
                 Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (settings.pauseHistory) Text("Listening history is paused. No new listening time or plays are recorded.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.primary)
+            if (settings.pauseHistory) Text(tr("Listening history is paused. No new listening time or plays are recorded."), Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.primary)
             FlowRow(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(byTime, { byTime = true }, { Text("Listening time") })
-                FilterChip(!byTime, { byTime = false }, { Text("Play count") })
-                TextButton({ confirmClear = true }, enabled = stats.songs.isNotEmpty() || library.listeningByDay.isNotEmpty() || library.listeningDays.isNotEmpty()) { Text("Clear listening history") }
+                FilterChip(byTime, { byTime = true }, { Text(tr("Listening time")) })
+                FilterChip(!byTime, { byTime = false }, { Text(tr("Play count")) })
+                TextButton({ confirmClear = true }, enabled = stats.songs.isNotEmpty() || library.listeningByDay.isNotEmpty() || library.listeningDays.isNotEmpty()) { Text(tr("Clear listening history")) }
             }
         }
         item { SectionTitle("Top songs • all time") }
-        if (topSongs.isEmpty()) item { Text("Play music with history enabled to see your top songs.", Modifier.padding(24.dp)) }
+        if (topSongs.isEmpty()) item { Text(tr("Play music with history enabled to see your top songs."), Modifier.padding(24.dp)) }
         itemsIndexed(topSongs, key = { _, stat -> "stats-song-${stat.song.id}" }) { index, stat ->
             SongRow(stat.song, { Player.playQueue(topSongs.map { it.song }, index, "Top songs") }, index = index + 1, playing = player.current?.id == stat.song.id,
-                trailing = { Column { Text(hours(stat.listenedMs), style = MaterialTheme.typography.bodySmall); Text("${stat.plays} plays", style = MaterialTheme.typography.bodySmall) } })
+                trailing = { Column { Text(hours(stat.listenedMs), style = MaterialTheme.typography.bodySmall); Text(tr("${stat.plays} plays"), style = MaterialTheme.typography.bodySmall) } })
         }
         item { SectionTitle("Top artists • all time") }
-        if (stats.artists.isEmpty()) item { Text("No artist statistics yet.", Modifier.padding(24.dp)) }
+        if (stats.artists.isEmpty()) item { Text(tr("No artist statistics yet."), Modifier.padding(24.dp)) }
         itemsIndexed(stats.artists.take(50), key = { _, artist -> "stats-artist-${artist.name}" }) { index, artist ->
-            ListItem(headlineContent = { Text("${index + 1}. ${artist.name}") }, supportingContent = { Text("${artist.plays} plays") }, trailingContent = { Text(hours(artist.listenedMs)) }, modifier = Modifier.padding(horizontal = 12.dp))
+            ListItem(headlineContent = { Text("${index + 1}. ${artist.name}") }, supportingContent = { Text(tr("${artist.plays} plays")) }, trailingContent = { Text(hours(artist.listenedMs)) }, modifier = Modifier.padding(horizontal = 12.dp))
         }
         item { SectionTitle("Recent listening days") }
-        if (days.isEmpty()) item { Text("No measured listening time yet.", Modifier.padding(24.dp)) }
+        if (days.isEmpty()) item { Text(tr("No measured listening time yet."), Modifier.padding(24.dp)) }
         items(days, key = { "stats-day-${it.key}" }) { day ->
             ListItem(headlineContent = { Text(if (day.key == LocalDate.now().toString()) "Today (${day.key})" else day.key) }, trailingContent = { Text(hours(day.value)) }, modifier = Modifier.padding(horizontal = 12.dp))
         }
     }
-    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Clear listening history and statistics?") }, text = {
-        Text("All local listening history, play counts, listening time and artist statistics will be removed. Liked songs, playlists and downloads are kept.")
-    }, confirmButton = { TextButton({ Library.clearListeningHistory(); confirmClear = false }) { Text("Clear", color = MaterialTheme.colorScheme.error) } }, dismissButton = { TextButton({ confirmClear = false }) { Text("Cancel") } })
+    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text(tr("Clear listening history and statistics?")) }, text = {
+        Text(tr("All local listening history, play counts, listening time and artist statistics will be removed. Liked songs, playlists and downloads are kept."))
+    }, confirmButton = { TextButton({ Library.clearListeningHistory(); confirmClear = false }) { Text(tr("Clear"), color = MaterialTheme.colorScheme.error) } }, dismissButton = { TextButton({ confirmClear = false }) { Text(tr("Cancel")) } })
 }
 
 @Composable

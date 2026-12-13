@@ -40,28 +40,28 @@ fun AccountSyncSettings() {
     val hand = Modifier.pointerHoverIcon(PointerIcon.Hand)
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("YouTube library sync", style = MaterialTheme.typography.titleMedium)
+        Text(tr("YouTube library sync"), style = MaterialTheme.typography.titleMedium)
         Text(
-            "Import adds missing liked songs and saved bookmarks to this device. It never removes local items or uploads your library. Saved playlists stay online bookmarks, not local copies of their songs.",
+            tr("Import adds missing liked songs and saved bookmarks to this device. It never removes local items or uploads your library. Saved playlists stay online bookmarks, not local copies of their songs."),
             style = MaterialTheme.typography.bodySmall,
         )
         if (!connected) Text(
-            if (settings.offlineMode) "Offline mode is on. Imports and YouTube updates are paused; local likes still work."
-            else "Sign in to YouTube Music above to import or send like changes.",
+            tr(if (settings.offlineMode) "Offline mode is on. Imports and YouTube updates are paused; local likes still work."
+            else "Sign in to YouTube Music above to import or send like changes."),
             style = MaterialTheme.typography.bodySmall,
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(AccountSync::importLikedSongs, hand.heightIn(min = 48.dp), enabled = canImport) { Text("Import liked songs") }
-            OutlinedButton(AccountSync::importSavedCollections, hand.heightIn(min = 48.dp), enabled = canImport) { Text("Import saved collections") }
+            Button(AccountSync::importLikedSongs, hand.heightIn(min = 48.dp), enabled = canImport) { Text(tr("Import liked songs")) }
+            OutlinedButton(AccountSync::importSavedCollections, hand.heightIn(min = 48.dp), enabled = canImport) { Text(tr("Import saved collections")) }
         }
         if (sync.importing) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
-            TextButton(AccountSync::cancelImport, hand.heightIn(min = 48.dp)) { Text("Cancel import") }
+            TextButton(AccountSync::cancelImport, hand.heightIn(min = 48.dp)) { Text(tr("Cancel import")) }
         }
         sync.importStatus?.let { message ->
-            Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall,
+            Text(tr(message), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall,
                 color = if (sync.importError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-            if (sync.importError) Text("Use the import buttons to retry. No local items are deleted.", style = MaterialTheme.typography.bodySmall)
+            if (sync.importError) Text(tr("Use the import buttons to retry. No local items are deleted."), style = MaterialTheme.typography.bodySmall)
         }
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (connected || settings.syncAccountLikes) hand else Modifier)
@@ -71,8 +71,8 @@ fun AccountSyncSettings() {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Send future like changes to YouTube", style = MaterialTheme.typography.titleMedium)
-                Text("Off by default. When enabled, each new like or unlike is saved locally first, then sent to this account. Existing likes are not uploaded. Turning this on does not retry pending changes.",
+                Text(tr("Send future like changes to YouTube"), style = MaterialTheme.typography.titleMedium)
+                Text(tr("Off by default. When enabled, each new like or unlike is saved locally first, then sent to this account. Existing likes are not uploaded. Turning this on does not retry pending changes."),
                     style = MaterialTheme.typography.bodySmall)
             }
             SettingsSwitch(settings.syncAccountLikes, onCheckedChange = null, enabled = connected || settings.syncAccountLikes)
@@ -81,14 +81,14 @@ fun AccountSyncSettings() {
         if (sync.otherAccountPending > 0) Text("${sync.otherAccountPending} pending changes belong to another login and will not be sent to this account. Updating a login cookie starts a separate queue.", style = MaterialTheme.typography.bodySmall)
         if (sync.writing) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
-            TextButton(AccountSync::cancelLikeWrites, hand.heightIn(min = 48.dp)) { Text("Stop sending") }
+            TextButton(AccountSync::cancelLikeWrites, hand.heightIn(min = 48.dp)) { Text(tr("Stop sending")) }
         }
         sync.writeStatus?.let { message ->
-            Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall,
+            Text(tr(message), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall,
                 color = if (sync.writeError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
         }
         if (sync.pending > 0 || sync.writeError) OutlinedButton(AccountSync::retryPendingLikes, hand.heightIn(min = 48.dp), enabled = canRetry) {
-            Text("Retry pending changes")
+            Text(tr("Retry pending changes"))
         }
     }
 }

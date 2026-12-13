@@ -1,5 +1,8 @@
 package com.utaloom.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -109,10 +112,15 @@ internal fun GlassPlayerSurface(art: PlayerBackdrop, style: String, content: @Co
         onPrimary = shade,
     )
     MaterialTheme(colorScheme = playerColors) {
-        Surface(Modifier.fillMaxSize(), color = base, contentColor = playerColors.onSurface) {
+        val tint by animateColorAsState(base, tween(550), label = "Glass tint")
+        Surface(Modifier.fillMaxSize(), color = tint, contentColor = playerColors.onSurface) {
             Box(Modifier.fillMaxSize()) {
+                if (!gradientOnly && style != "theme") {
+                    Crossfade(art, Modifier.matchParentSize(), tween(550), label = "Sleeve") {
+                        it.draw(Modifier.fillMaxSize(), 0.36f)
+                    }
+                }
                 if (showArt) {
-                    if (!gradientOnly) art.draw(Modifier.matchParentSize(), 0.36f)
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                         0f to shade.copy(alpha = 0.30f),
                         0.55f to shade.copy(alpha = 0.36f),

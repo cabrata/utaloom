@@ -66,7 +66,7 @@ fun TogetherScreen() {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Default.Groups, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
-                Text("Listen Together", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                Text(tr("Listen Together"), Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
             }
             ConnectionLine(st, settings.ltServerUrl)
         }
@@ -74,8 +74,8 @@ fun TogetherScreen() {
             item {
                 Card {
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(msg, Modifier.weight(1f))
-                        IconButton(ListenTogether::clearMessage) { Icon(Icons.Default.Close, "Dismiss") }
+                        Text(tr(msg), Modifier.weight(1f))
+                        IconButton(ListenTogether::clearMessage) { Icon(Icons.Default.Close, tr("Dismiss")) }
                     }
                 }
             }
@@ -102,9 +102,9 @@ private fun ConnectionLine(st: TogetherState, url: String) {
     FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (st.connection == Connection.CONNECTING || st.connection == Connection.RECONNECTING) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-            Text(label, color = color, fontWeight = FontWeight.Medium)
+            Text(tr(label), color = color, fontWeight = FontWeight.Medium)
         }
-        Text("• $url (change in Settings)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(tr("• {0} (change in Settings)", url), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -116,19 +116,19 @@ private fun JoinCard(st: TogetherState, savedName: String) {
     val validName = name.isNotBlank() && name.trim().length <= 32
     Card(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(name, { name = it.take(32) }, label = { Text("Your name") }, singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !busy)
-            Button({ ListenTogether.createRoom(name.trim()) }, enabled = validName && !busy, modifier = Modifier.fillMaxWidth()) { Text("Create room") }
+            OutlinedTextField(name, { name = it.take(32) }, label = { Text(tr("Your name")) }, singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !busy)
+            Button({ ListenTogether.createRoom(name.trim()) }, enabled = validName && !busy, modifier = Modifier.fillMaxWidth()) { Text(tr("Create room")) }
             Text("or join an existing one", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             @Composable
             fun CodeField(modifier: Modifier) {
                 OutlinedTextField(
                     code, { v -> code = v.filter { it.isLetterOrDigit() }.uppercase().take(12) },
-                    label = { Text("Room code") }, singleLine = true, modifier = modifier, enabled = !busy,
+                    label = { Text(tr("Room code")) }, singleLine = true, modifier = modifier, enabled = !busy,
                 )
             }
             @Composable
             fun JoinButton() {
-                OutlinedButton({ ListenTogether.joinRoom(code, name.trim()) }, enabled = validName && code.length >= 4 && !busy) { Text("Join") }
+                OutlinedButton({ ListenTogether.joinRoom(code, name.trim()) }, enabled = validName && code.length >= 4 && !busy) { Text(tr("Join")) }
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 if (maxWidth < 420.dp * LocalDensity.current.fontScale) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -142,9 +142,9 @@ private fun JoinCard(st: TogetherState, savedName: String) {
             if (st.waitingApproval) Column {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text("Waiting for the host to approve…", Modifier.weight(1f))
+                    Text(tr("Waiting for the host to approve…"), Modifier.weight(1f))
                 }
-                TextButton(ListenTogether::leaveRoom) { Text("Cancel") }
+                TextButton(ListenTogether::leaveRoom) { Text(tr("Cancel")) }
             }
         }
     }
@@ -155,21 +155,21 @@ private fun RoomCard(st: TogetherState) {
     val clipboard = LocalClipboardManager.current
     Card(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (st.role == Role.HOST) "You are hosting" else "You are listening along", style = MaterialTheme.typography.titleMedium)
+            Text(tr(if (st.role == Role.HOST) "You are hosting" else "You are listening along"), style = MaterialTheme.typography.titleMedium)
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SelectionContainer { Text(st.roomCode.orEmpty(), style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace) }
-                IconButton({ clipboard.setText(AnnotatedString(st.roomCode.orEmpty())) }) { Icon(Icons.Default.ContentCopy, "Copy room code") }
+                IconButton({ clipboard.setText(AnnotatedString(st.roomCode.orEmpty())) }) { Icon(Icons.Default.ContentCopy, tr("Copy room code")) }
             }
             if (st.waitingForBuffer.isNotEmpty()) {
                 val names = st.waitingForBuffer.map { id -> st.users.firstOrNull { it.id == id }?.name ?: id }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                    Text("Waiting for ${names.joinToString()} to buffer", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    Text(tr("Waiting for {0} to buffer", names.joinToString()), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (st.role == Role.GUEST) OutlinedButton(ListenTogether::requestSync) { Text("Resync") }
-                Button(ListenTogether::leaveRoom) { Text("Leave room") }
+                if (st.role == Role.GUEST) OutlinedButton(ListenTogether::requestSync) { Text(tr("Resync")) }
+                Button(ListenTogether::leaveRoom) { Text(tr("Leave room")) }
             }
         }
     }
@@ -197,9 +197,9 @@ private fun Suggestions(st: TogetherState) = Section("Suggestions") {
                     MenuItem("Approve from ${s.from}", Icons.Default.Check) { ListenTogether.approveSuggestion(s.id); close() }
                     MenuItem("Reject from ${s.from}", Icons.Default.Close) { ListenTogether.rejectSuggestion(s.id); close() }
                 }), trailing = if (compact) null else ({
-                    Text("from ${s.from}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    IconButton({ ListenTogether.approveSuggestion(s.id) }) { Icon(Icons.Default.Check, "Approve", tint = MaterialTheme.colorScheme.primary) }
-                    IconButton({ ListenTogether.rejectSuggestion(s.id) }) { Icon(Icons.Default.Close, "Reject", tint = MaterialTheme.colorScheme.error) }
+                    Text(tr("from {0}", s.from), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton({ ListenTogether.approveSuggestion(s.id) }) { Icon(Icons.Default.Check, tr("Approve"), tint = MaterialTheme.colorScheme.primary) }
+                    IconButton({ ListenTogether.rejectSuggestion(s.id) }) { Icon(Icons.Default.Close, tr("Reject"), tint = MaterialTheme.colorScheme.error) }
                 }))
             }
         }
@@ -228,7 +228,7 @@ private fun Members(st: TogetherState) = Section("Members (${st.users.size})") {
 private fun Logs(logs: List<String>) {
     var open by remember { mutableStateOf(false) }
     Column {
-        TextButton({ open = !open }) { Text(if (open) "Hide connection log" else "Show connection log (${logs.size})") }
+        TextButton({ open = !open }) { Text(tr(if (open) "Hide connection log" else "Show connection log (${logs.size})")) }
         if (open) {
             val list = rememberLazyListState()
             LaunchedEffect(logs.size) { if (logs.isNotEmpty()) list.scrollToItem(logs.lastIndex) }

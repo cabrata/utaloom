@@ -258,10 +258,11 @@ fun UtaloomTheme(
         surfaceContainerLow = anim(target.surfaceContainerLow),
         surfaceContainerHigh = anim(target.surfaceContainerHigh),
     )
-    CompositionLocalProvider(LocalAppStyle provides style) {
+    CompositionLocalProvider(LocalAppStyle provides style, LocalUiLanguage provides settings.interfaceLanguage) {
         MaterialTheme(colorScheme = scheme.withReadablePrimaryText(), typography = if (style == "glass") GlassTypography else AppTypography,
             shapes = if (style == "glass") GlassThemeShapes else Shapes()) {
-            if (style == "glass") GlassFocusScope(content) else content()
+            // Keep the same composition when switching styles so the open page and scroll state survive.
+            GlassFocusScope(enabled = style == "glass", content = content)
         }
     }
 }

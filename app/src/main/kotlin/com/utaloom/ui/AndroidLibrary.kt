@@ -104,7 +104,7 @@ private fun AndroidLibraryLink(title: String, icon: ImageVector, onClick: () -> 
             Icon(icon, null, Modifier.size(if (glass) 24.dp else 28.dp),
                 tint = if (glass) MaterialTheme.colorScheme.primary else LocalContentColor.current)
             Spacer(Modifier.width(if (glass) 14.dp else 16.dp))
-            Text(title, Modifier.weight(1f), style = if (glass) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+            Text(tr(title), Modifier.weight(1f), style = if (glass) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(Icons.Default.ChevronRight, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -140,7 +140,7 @@ internal fun GlassLibraryShortcuts() {
                             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                            Text(tr(label), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
@@ -158,7 +158,7 @@ internal fun AndroidLibraryShelf(title: String, showAll: Boolean, onShowAll: () 
                     val interaction = rememberControlInteraction()
                     TextButton(onShowAll, Modifier.heightIn(min = 44.dp).desktopControl(interaction, GlassCapsuleShape)
                         .semantics { contentDescription = "Show all ${title.lowercase(Locale.ROOT)}" },
-                        shape = GlassCapsuleShape, interactionSource = interaction) { Text("Show all") }
+                        shape = GlassCapsuleShape, interactionSource = interaction) { Text(tr("Show all")) }
                 }
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -174,11 +174,11 @@ internal fun AndroidLibraryShelf(title: String, showAll: Boolean, onShowAll: () 
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 24.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+            Text(tr(title), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
             if (showAll) {
                 val interaction = rememberControlInteraction()
                 TextButton(onShowAll, Modifier.heightIn(min = 44.dp).desktopControl(interaction).semantics { contentDescription = "Show all ${title.lowercase(Locale.ROOT)}" },
-                    interactionSource = interaction) { Text("Show all", style = MaterialTheme.typography.labelLarge) }
+                    interactionSource = interaction) { Text(tr("Show all"), style = MaterialTheme.typography.labelLarge) }
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -210,7 +210,7 @@ internal fun AndroidPlaylistShelf(local: List<LocalPlaylist>, saved: List<SavedR
                     AndroidPlaylistArtwork(playlist.songs, size, hideExplicit)
                     Spacer(Modifier.height(6.dp))
                     Text(playlist.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${playlist.songs.size} songs", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Text(tr("${playlist.songs.size} songs"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
             }
         }
@@ -243,7 +243,7 @@ private fun GlassLibraryTile(
 @Composable
 private fun AndroidNewPlaylistTile(onCreate: () -> Unit, size: Dp) {
     if (isUtaloomGlass) {
-        GlassLibraryTile(size, "New playlist", null, onClick = onCreate) {
+        GlassLibraryTile(size, tr("New playlist"), null, onClick = onCreate) {
             Box(Modifier.size(size).background(MaterialTheme.colorScheme.surfaceVariant, glassShape(16.dp)),
                 contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.Add, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
@@ -260,7 +260,7 @@ private fun AndroidNewPlaylistTile(onCreate: () -> Unit, size: Dp) {
                 Icon(Icons.Default.Add, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
             }
             Spacer(Modifier.height(6.dp))
-            Text("New playlist", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(tr("New playlist"), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

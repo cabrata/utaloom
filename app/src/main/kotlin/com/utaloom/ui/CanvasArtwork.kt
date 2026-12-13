@@ -58,7 +58,7 @@ internal fun rememberCanvasUrl(song: Song?, enabled: Boolean, spDc: String?): St
 @Composable
 internal fun CanvasToggle(enabled: Boolean) {
     IconToggleButton(enabled, { value -> Stores.settings.update { it.copy(spotifyCanvasEnabled = value) } }) {
-        Icon(Icons.Default.SlowMotionVideo, if (enabled) "Turn off Spotify Canvas" else "Turn on Spotify Canvas",
+        Icon(Icons.Default.SlowMotionVideo, tr(if (enabled) "Turn off Spotify Canvas" else "Turn on Spotify Canvas"),
             tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

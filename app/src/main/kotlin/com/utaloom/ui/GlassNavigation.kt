@@ -154,7 +154,7 @@ private fun GlassTabs(rail: Boolean, expanded: Boolean, selected: Int, pending: 
                     }
                 }
                 val text: @Composable () -> Unit = {
-                    Text(destination.label, color = tint,
+                    Text(tr(destination.label), color = tint,
                         style = if (expanded) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.labelMedium,
                         fontSize = if (expanded) 16.sp else 12.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,

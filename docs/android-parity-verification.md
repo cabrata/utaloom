@@ -16,6 +16,15 @@ Reference: Android v1.10.0, `3d5f33a`. Scope: current desktop ports, not every A
 - Encore: measured-year selection, previous/next and keyboard navigation, summary copy, empty state and bounds.
 - Recognition: consent disables recording until checked; cancel/error/offline labels; result search and service links invoke callbacks. Backend tests cover cancellation, closed microphone, transient PCM clearing and fingerprint-only payload.
 
+## Desktop 1.7.0 checks on Windows
+
+- The three Gradle test suites ran 418 tests in total. 413 passed and five were skipped, including the opt-in translation and platform-specific window, X11 and MPRIS checks.
+- Compose interaction tests exercise the English and Indonesian interface switch while preserving the YouTube content language, Speed Dial removal, Spotify offline behavior, the automatic sleep window, keyboard focus and switching styles on the same settings page.
+- A local HTTP server served bounded ranges to native VLC. Playback advanced after a seek to seven seconds. Separate tests checked partial files, cache clearing, account isolation, offline lookup and recovery timeouts.
+- The packaged application JAR and bundled VLC played “Ghost” by Justin Bieber through BitChord in an isolated, muted profile. Playback advanced by over three seconds. BitChord reported Dolby Atmos with EAC3-JOC at 48 kHz. This does not measure the speaker output.
+- A live AutoEq lookup loaded the Sony WH-1000XM4 profile from oratory1990 and returned ten bands. Spotify response parsing used fixtures.
+- In a separate signed-out YouTube test, the extractor returned no playable client before the audio transport started. Live YouTube playback and fallback to YouTube remain unverified.
+
 ## Delivery gate, bounded scope
 
 - Hard gate PASS: scoped builds and runnable tests exercise real controls, errors and keyboard actions; media slots explicitly sized; no fabricated product claims or generated assets. HTML-only rules do not apply to Compose desktop.

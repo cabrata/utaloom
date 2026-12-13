@@ -63,13 +63,13 @@ fun LyricsShareDialog(song: Song, lyrics: Lyrics, onDismiss: () -> Unit) {
         modifier = Modifier.widthIn(max = 520.dp).onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown && it.key == Key.Escape) { onDismiss(); true } else false
         },
-        title = { Text("Share lyrics") },
+        title = { Text(tr("Share lyrics")) },
         text = {
             Column(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(song.title, style = MaterialTheme.typography.titleMedium)
                 Text(song.artistText, style = MaterialTheme.typography.bodyMedium)
                 Text("${selected.size} / ${LyricsShare.maxLines} lines selected. Choose 1 to ${LyricsShare.maxLines}.")
-                if (available.isEmpty()) Text("No lyric lines to share. Close this dialog and try another provider.")
+                if (available.isEmpty()) Text(tr("No lyric lines to share. Close this dialog and try another provider."))
                 LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 300.dp)) {
                     items(available, key = { it }) { index ->
                         val interaction = remember { MutableInteractionSource() }
@@ -95,10 +95,10 @@ fun LyricsShareDialog(song: Song, lyrics: Lyrics, onDismiss: () -> Unit) {
         },
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
-                Button({ act(false) }, hand, enabled = !busy && selected.isNotEmpty()) { Text("Copy text") }
-                TextButton({ act(true) }, hand, enabled = !busy && selected.isNotEmpty()) { Text("Save PNG") }
+                Button({ act(false) }, hand, enabled = !busy && selected.isNotEmpty()) { Text(tr("Copy text")) }
+                TextButton({ act(true) }, hand, enabled = !busy && selected.isNotEmpty()) { Text(tr("Save PNG")) }
             }
         },
-        dismissButton = { TextButton(onDismiss, Modifier.focusRequester(closeFocus).pointerHoverIcon(PointerIcon.Hand)) { Text("Cancel") } },
+        dismissButton = { TextButton(onDismiss, Modifier.focusRequester(closeFocus).pointerHoverIcon(PointerIcon.Hand)) { Text(tr("Cancel")) } },
     )
 }

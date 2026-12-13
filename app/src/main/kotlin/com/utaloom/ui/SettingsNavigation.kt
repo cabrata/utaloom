@@ -1,7 +1,7 @@
 package com.utaloom.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -31,13 +31,13 @@ internal enum class SettingsCategory(
     val desktopOnly: Boolean = false,
 ) {
     ACCOUNTS("Accounts & integrations", "Account", "YouTube Music, saved accounts and connected services.", Icons.Default.AccountCircle,
-        "sign in sign out login cookie account browser sync liked songs import spotify last.fm lastfm listenbrainz discord credentials api key token presence"),
+        "spotify library sign in sign out login cookie account browser sync liked songs import spotify last.fm lastfm listenbrainz discord credentials api key token presence"),
     APPEARANCE("Appearance", "User interface", "App style, theme, player background and lyrics preview.", Icons.Default.Palette,
-        "material utaloom glass theme system dark light black dynamic color artwork accent background blur gradient spotify canvas lyrics preview"),
+        "bahasa indonesia language interface material utaloom glass theme system dark light black dynamic color artwork accent background blur gradient spotify canvas lyrics preview"),
     SOURCES("Music sources", "Audio quality", "Streaming sources, add-ons and fallback services.", Icons.Default.GraphicEq,
         "youtube music sources streaming primary fallback tidal qobuz monochrome squid api addon add-on manifest bitchord order audio quality dolby atmos lossless hires hi-res flac"),
     PLAYBACK("Player & audio", "Player & content", "Audio quality, queue, shuffle and sound controls.", Icons.Default.PlayCircle,
-        "playback audio quality automatic lossless hires hi-res flac dolby atmos add-on high low volume normalization loudness lufs smart shuffle equalizer preset preamp bands crossfade gapless skip silence speed pitch autoplay auto radio skip error queue repeat resume persistent replaygain"),
+        "playback autoeq headphone iem sleep schedule tidur jadwal audio quality automatic lossless hires hi-res flac dolby atmos add-on high low volume normalization loudness lufs smart shuffle equalizer preset preamp bands crossfade gapless skip silence speed pitch autoplay auto radio skip error queue repeat resume persistent replaygain"),
     CONTENT("Content", "Player & content", "Content language, country and explicit songs.", Icons.Default.Language,
         "content locale language country region hide explicit browse account"),
     LYRICS("Lyrics", "Player & content", "Providers, text size, romanization and translation.", Icons.Default.Lyrics,
@@ -59,7 +59,8 @@ internal enum class SettingsCategory(
     ;
 
     fun matches(query: String): Boolean {
-        val content = "$title $group $description $keywords"
+        val localized = translateUi("$title\n$group\n$description", "id")
+        val content = "$title $group $description $keywords $localized"
         return query.trim().split(Regex("\\s+")).all { content.contains(it, ignoreCase = true) }
     }
 }
@@ -79,10 +80,10 @@ internal fun SettingsNavigation(isMobile: Boolean, initialCategory: String?, con
     val matches = remember(isMobile, query) { settingsCategories(isMobile, query) }
     val searching = query.isNotBlank()
     val glass = isUtaloomGlass
-    val indexState = rememberLazyListState()
-    val resultState = rememberLazyListState()
+    val indexState = rememberScrollState()
+    val resultState = rememberScrollState()
     LaunchedEffect(query) {
-        if (searching) resultState.scrollToItem(0)
+        if (searching) resultState.scrollTo(0)
     }
     val searchFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -117,10 +118,10 @@ internal fun SettingsNavigation(isMobile: Boolean, initialCategory: String?, con
                     val button = if (glass) Modifier.headerButton().desktopControl(backInteraction, GlassCapsuleShape)
                         else Modifier.pointerHoverIcon(PointerIcon.Hand)
                     IconButton({ back() }, button, interactionSource = backInteraction) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to settings")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back to settings"))
                     }
                 }
-                Text(if (searching) "Settings" else selected?.title ?: "Settings", Modifier.weight(1f).semantics { heading() },
+                Text(tr(if (searching) "Settings" else selected?.title ?: "Settings"), Modifier.weight(1f).semantics { heading() },
                     style = when {
                         !glass -> MaterialTheme.typography.headlineSmall
                         selected != null || searching -> MaterialTheme.typography.headlineMedium
@@ -132,39 +133,42 @@ internal fun SettingsNavigation(isMobile: Boolean, initialCategory: String?, con
                 GlassSearchField(query, { query = it.take(120) }, "Search settings", searchModifier,
                     onSearch = { matches.singleOrNull()?.let(::select) }, clearLabel = "Clear settings search")
             } else OutlinedTextField(query, { query = it.take(120) }, searchModifier,
-                label = { Text("Search settings") }, singleLine = true,
+                label = { Text(tr("Search settings")) }, singleLine = true,
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) IconButton({ query = "" }, Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                        Icon(Icons.Default.Close, "Clear settings search")
+                        Icon(Icons.Default.Close, tr("Clear settings search"))
                     }
                 }, shape = MaterialTheme.shapes.large)
             Spacer(Modifier.height(8.dp))
             if (searching || selected == null) {
-                VScrollColumn(Modifier.fillMaxWidth().weight(1f), state = if (searching) resultState else indexState,
-                    contentPadding = PaddingValues(bottom = 24.dp)) {
-                    if (searching) item {
-                        Text("Search results", Modifier.padding(horizontal = 20.dp, vertical = 16.dp).semantics { heading() },
-                            style = MaterialTheme.typography.titleMedium)
-                    }
-                    if (searching && matches.isEmpty()) item {
-                        Text("No settings match. Try another term, such as theme, equalizer or downloads.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    (if (searching) matches else categories).groupBy { it.group }.toList().chunked(columns).forEach { groups ->
-                        item(key = groups.first().first) {
-                            Row(Modifier.fillMaxWidth()) {
-                                groups.forEach { (group, entries) ->
-                                    Box(Modifier.weight(1f)) {
-                                        SettingsGroup(group, withIcons = true) {
-                                            entries.forEach { category ->
-                                                SettingsActionRow(category.title, if (showDescriptions) category.description else "",
-                                                    icon = category.icon, onClick = { select(category) })
+                // The short category index changes on each keystroke. Keep it in one scroll
+                // container so recycled lazy-list nodes cannot outlive a filtered group.
+                VScrollBox(Modifier.fillMaxWidth().weight(1f), state = if (searching) resultState else indexState) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+                        if (searching) {
+                            Text(tr("Search results"), Modifier.padding(horizontal = 20.dp, vertical = 16.dp).semantics { heading() },
+                                style = MaterialTheme.typography.titleMedium)
+                        }
+                        if (searching && matches.isEmpty()) {
+                            Text(tr("No settings match. Try another term, such as theme, equalizer or downloads."), Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        (if (searching) matches else categories).groupBy { it.group }.toList().chunked(columns).forEach { groups ->
+                            key(groups.first().first) {
+                                Row(Modifier.fillMaxWidth()) {
+                                    groups.forEach { (group, entries) ->
+                                        Box(Modifier.weight(1f)) {
+                                            SettingsGroup(group, withIcons = true) {
+                                                entries.forEach { category ->
+                                                    SettingsActionRow(category.title, if (showDescriptions) category.description else "",
+                                                        icon = category.icon, onClick = { select(category) })
+                                                }
                                             }
                                         }
                                     }
+                                    repeat(columns - groups.size) { Spacer(Modifier.weight(1f)) }
                                 }
-                                repeat(columns - groups.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }

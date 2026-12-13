@@ -14,6 +14,7 @@ sealed interface Screen {
     data object Stats : Screen
     data object Statistics : Screen
     data object Encore : Screen
+    data class Spotify(val id: String? = null, val title: String = "Spotify Library") : Screen
     data class Search(val query: String) : Screen
     data class Album(val browseId: String) : Screen
     data class Artist(val browseId: String) : Screen

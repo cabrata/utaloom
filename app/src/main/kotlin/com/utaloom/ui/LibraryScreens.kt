@@ -110,10 +110,10 @@ private fun LibrarySelect(value: String, options: List<String>, onSelect: (Strin
         if (isUtaloomGlass) GlassCatalogAction(value, { open = true }, dropdown = true)
         else {
             val interaction = rememberControlInteraction()
-            OutlinedButton({ open = true }, Modifier.desktopControl(interaction), interactionSource = interaction) { Text(value); Icon(Icons.Default.ArrowDropDown, null) }
+            OutlinedButton({ open = true }, Modifier.desktopControl(interaction), interactionSource = interaction) { Text(tr(value)); Icon(Icons.Default.ArrowDropDown, null) }
         }
         DropdownMenu(open, { open = false }) {
-            options.forEach { option -> DropdownMenuItem({ Text(option) }, { onSelect(option); open = false }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) }
+            options.forEach { option -> DropdownMenuItem({ Text(tr(option)) }, { onSelect(option); open = false }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) }
         }
     }
 }
@@ -124,9 +124,9 @@ private fun LibrarySearch(query: String, onQuery: (String) -> Unit, sort: String
     @Composable
     fun SearchField(modifier: Modifier) {
         if (glass) return GlassSearchField(query, onQuery, "Search this collection", modifier)
-        OutlinedTextField(query, onQuery, modifier, label = { Text("Search this collection") }, singleLine = true,
+        OutlinedTextField(query, onQuery, modifier, label = { Text(tr("Search this collection")) }, singleLine = true,
             shape = MaterialTheme.shapes.extraSmall,
-            leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (query.isNotEmpty()) IconButton({ onQuery("") }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Icon(Icons.Default.Close, "Clear search") } })
+            leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (query.isNotEmpty()) IconButton({ onQuery("") }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Icon(Icons.Default.Close, tr("Clear search")) } })
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         val edge = if (glass) glassGutter(maxWidth) else 24.dp
@@ -146,7 +146,7 @@ private fun GlassLibraryMessage(icon: ImageVector, message: String, action: (@Co
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(icon, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(message, Modifier.widthIn(max = 380.dp), textAlign = TextAlign.Center,
+        Text(tr(message), Modifier.widthIn(max = 380.dp), textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
         action?.invoke()
     }
@@ -162,7 +162,7 @@ private fun SongsHeader(title: String, songs: List<Song>, showControls: Boolean,
                     artwork?.invoke()
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(title, style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
-                        if (showControls) Text(collectionSummary(songs),
+                        if (showControls) Text(tr(collectionSummary(songs)),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
@@ -182,12 +182,12 @@ private fun SongsHeader(title: String, songs: List<Song>, showControls: Boolean,
     }
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
-        Text("${songs.size} songs • ${formatTime(songs.sumOf { (it.duration ?: 0) * 1000L })}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(tr("${songs.size} songs • ${formatTime(songs.sumOf { (it.duration ?: 0) * 1000L })}"), color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ Player.playQueue(songs, title = title) }, enabled = songs.isNotEmpty()) { Icon(Icons.Default.PlayArrow, null); Text("Play") }
-            OutlinedButton({ Player.playQueue(songs, songs.indices.random(), title, shuffle = true) }, enabled = songs.isNotEmpty()) { Icon(Icons.Default.Shuffle, null); Text("Shuffle") }
-            OutlinedButton({ Player.addToQueue(songs) }, enabled = songs.isNotEmpty()) { Text("Add to queue") }
-            IconButton({ Downloads.download(songs) }, enabled = songs.isNotEmpty()) { Icon(Icons.Default.Download, "Download visible songs") }
+            Button({ Player.playQueue(songs, title = title) }, enabled = songs.isNotEmpty()) { Icon(Icons.Default.PlayArrow, null); Text(tr("Play")) }
+            OutlinedButton({ Player.playQueue(songs, songs.indices.random(), title, shuffle = true) }, enabled = songs.isNotEmpty()) { Icon(Icons.Default.Shuffle, null); Text(tr("Shuffle")) }
+            OutlinedButton({ Player.addToQueue(songs) }, enabled = songs.isNotEmpty()) { Text(tr("Add to queue")) }
+            IconButton({ Downloads.download(songs) }, enabled = songs.isNotEmpty()) { Icon(Icons.Default.Download, tr("Download visible songs")) }
         }
     }
 }
@@ -196,18 +196,18 @@ private fun SongsHeader(title: String, songs: List<Song>, showControls: Boolean,
 private fun PlaylistNameDialog(title: String, initial: String = "", onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var name by remember { mutableStateOf(initial) }
     val error = playlistNameError(name)
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
-        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Playlist name") }, singleLine = true,
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr(title)) }, text = {
+        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(tr("Playlist name")) }, singleLine = true,
             isError = name.isNotEmpty() && error != null, supportingText = { Text(error ?: "${name.trim().length}/200") })
-    }, confirmButton = { TextButton({ onSave(name.trim()); onDismiss() }, enabled = error == null) { Text("Save") } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+    }, confirmButton = { TextButton({ onSave(name.trim()); onDismiss() }, enabled = error == null) { Text(tr("Save")) } },
+        dismissButton = { TextButton(onDismiss) { Text(tr("Cancel")) } })
 }
 
 @Composable
 private fun LibraryConfirm(title: String, message: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title, maxLines = 3, overflow = TextOverflow.Ellipsis) }, text = { VScrollBox { Text(message) } },
-        confirmButton = { TextButton({ onConfirm(); onDismiss() }) { Text("Confirm", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr(title), maxLines = 3, overflow = TextOverflow.Ellipsis) }, text = { VScrollBox { Text(tr(message)) } },
+        confirmButton = { TextButton({ onConfirm(); onDismiss() }) { Text(tr("Confirm"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onDismiss) { Text(tr("Cancel")) } })
 }
 
 @Composable
@@ -250,22 +250,22 @@ fun LibraryScreen() {
                 DropdownMenu(open, { open = false }) {
                     DropdownMenuItem({ Text("Utaloom JSON") }, { open = false; importJson() }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
                     DropdownMenuItem({ Text("Spotify CSV / M3U") }, { open = false; fileImport = true }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
-                    DropdownMenuItem({ Text(if (settings.offlineMode) "Spotify / YT Music link (online only)" else "Spotify / YT Music link") },
+                    DropdownMenuItem({ Text(tr(if (settings.offlineMode) "Spotify / YT Music link (online only)" else "Spotify / YT Music link")) },
                         { open = false; linkImport = true }, enabled = !settings.offlineMode, modifier = Modifier.pointerHoverIcon(if (settings.offlineMode) PointerIcon.Default else PointerIcon.Hand))
                 }
             }
         } else {
             var open by remember { mutableStateOf(false) }
             Box {
-                OutlinedButton({ open = true }, enabled = !fileBusy) { Text(if (fileBusy) "Importing…" else "Import playlist"); Icon(Icons.Default.ArrowDropDown, null) }
+                OutlinedButton({ open = true }, enabled = !fileBusy) { Text(tr(if (fileBusy) "Importing…" else "Import playlist")); Icon(Icons.Default.ArrowDropDown, null) }
                 DropdownMenu(open, { open = false }) {
                     DropdownMenuItem({ Text("Utaloom JSON") }, { open = false; importJson() })
                     DropdownMenuItem({ Text("Spotify CSV / M3U") }, { open = false; fileImport = true })
-                    DropdownMenuItem({ Text(if (settings.offlineMode) "Spotify / YT Music link (online only)" else "Spotify / YT Music link") },
+                    DropdownMenuItem({ Text(tr(if (settings.offlineMode) "Spotify / YT Music link (online only)" else "Spotify / YT Music link")) },
                         { open = false; linkImport = true }, enabled = !settings.offlineMode)
                 }
             }
-            if (filter != "All") TextButton({ create = true }) { Text("New playlist") }
+            if (filter != "All") TextButton({ create = true }) { Text(tr("New playlist")) }
         }
     }
     fun openCollection(value: String) { filter = value; query = "" }
@@ -274,8 +274,8 @@ fun LibraryScreen() {
         if (!account && filter != "All") {
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 val interaction = rememberControlInteraction()
-                IconButton({ openCollection("All") }, Modifier.desktopControl(interaction), interactionSource = interaction) { Icon(Icons.Default.ArrowBack, "Back to library") }
-                Text(when (filter) { "Saved albums" -> "Albums"; "Saved artists" -> "Artists"; else -> filter },
+                IconButton({ openCollection("All") }, Modifier.desktopControl(interaction), interactionSource = interaction) { Icon(Icons.Default.ArrowBack, tr("Back to library")) }
+                Text(tr(when (filter) { "Saved albums" -> "Albums"; "Saved artists" -> "Artists"; else -> filter }),
                     Modifier.weight(1f).padding(start = 4.dp).semantics { heading() }, style = MaterialTheme.typography.headlineMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -297,9 +297,9 @@ fun LibraryScreen() {
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val localInteraction = rememberControlInteraction()
-            FilterChip(!account, { account = false }, { Text("On this device") }, modifier = Modifier.desktopControl(localInteraction), interactionSource = localInteraction)
+            FilterChip(!account, { account = false }, { Text(tr("On this device")) }, modifier = Modifier.desktopControl(localInteraction), interactionSource = localInteraction)
             val accountInteraction = rememberControlInteraction()
-            FilterChip(account, { account = true }, { Text("YouTube account") }, modifier = Modifier.desktopControl(accountInteraction), interactionSource = accountInteraction)
+            FilterChip(account, { account = true }, { Text(tr("YouTube account")) }, modifier = Modifier.desktopControl(accountInteraction), interactionSource = accountInteraction)
             if (!account) LibraryActions()
         }
     }
@@ -309,12 +309,18 @@ fun LibraryScreen() {
         if (filter == "All") {
             item { AndroidLibraryLinks(::openCollection) }
             item {
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    TextButton({ Nav.go(Screen.Spotify()) }) { Text(tr("Spotify Library")) }
+                    TextButton({ Nav.go(Screen.SongList("Cached songs", "cache")) }) { Text(tr("Cached songs")) }
+                }
+            }
+            item {
                 if (glass) GlassLibraryShortcuts()
                 else FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton({ Nav.go(Screen.SongList("Liked songs", "liked")) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Liked songs") }
-                    TextButton({ Nav.go(Screen.SongList("Most played", "top")) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Most played") }
-                    TextButton({ Nav.go(Screen.Statistics) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Statistics") }
-                    TextButton({ Nav.go(Screen.Encore) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Listening recap") }
+                    TextButton({ Nav.go(Screen.SongList("Liked songs", "liked")) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text(tr("Liked songs")) }
+                    TextButton({ Nav.go(Screen.SongList("Most played", "top")) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text(tr("Most played")) }
+                    TextButton({ Nav.go(Screen.Statistics) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text(tr("Statistics")) }
+                    TextButton({ Nav.go(Screen.Encore) }, Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text(tr("Listening recap")) }
                 }
             }
             item { AndroidPlaylistShelf(lib.playlists.asReversed(), lib.savedPlaylists, settings.hideExplicit, { create = true }, { openCollection("Playlists") }) }
@@ -323,12 +329,12 @@ fun LibraryScreen() {
         } else {
             if (!glass) item {
                 FlowRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ Nav.go(Screen.SongList("Songs", "library")) }) { Text("Songs") }
-                    OutlinedButton({ Nav.go(Screen.SongList("Liked songs", "liked")) }) { Text("Liked (${lib.liked.size})") }
-                    OutlinedButton({ Nav.go(Screen.SongList("Listening history", "history")) }) { Text("History (${lib.history.size})") }
-                    OutlinedButton({ Nav.go(Screen.SongList("Downloads", "downloads")) }) { Text("Downloads (${lib.downloaded.size})") }
-                    TextButton({ Nav.go(Screen.SongList("Most played", "top")) }) { Text("Most played") }
-                    TextButton({ Nav.go(Screen.Statistics) }) { Text("Statistics") }
+                    OutlinedButton({ Nav.go(Screen.SongList("Songs", "library")) }) { Text(tr("Songs")) }
+                    OutlinedButton({ Nav.go(Screen.SongList("Liked songs", "liked")) }) { Text(tr("Liked (${lib.liked.size})")) }
+                    OutlinedButton({ Nav.go(Screen.SongList("Listening history", "history")) }) { Text(tr("History (${lib.history.size})")) }
+                    OutlinedButton({ Nav.go(Screen.SongList("Downloads", "downloads")) }) { Text(tr("Downloads (${lib.downloaded.size})")) }
+                    TextButton({ Nav.go(Screen.SongList("Most played", "top")) }) { Text(tr("Most played")) }
+                    TextButton({ Nav.go(Screen.Statistics) }) { Text(tr("Statistics")) }
                 }
             }
             item {
@@ -340,7 +346,7 @@ fun LibraryScreen() {
             if (filter == "All" || filter == "Playlists" || filter == "Local playlists") {
                 val local = libraryLocalPlaylists(lib.playlists, query, sort)
                 if (!glass || filter != "Local playlists") item { SectionTitle("Local playlists") }
-                if (local.isEmpty()) item { Text(if (query.isBlank()) "No playlists here. Create one or import a playlist." else "No playlists match your search.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (local.isEmpty()) item { Text(tr(if (query.isBlank()) "No playlists here. Create one or import a playlist." else "No playlists match your search."), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(local, key = { "local-${it.id}" }) { p ->
                     val interaction = rememberControlInteraction()
                     Surface(onClick = { Nav.go(Screen.LocalPlaylist(p.id)) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).desktopControl(interaction),
@@ -351,7 +357,7 @@ fun LibraryScreen() {
                             Column(Modifier.weight(1f)) {
                                 Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     style = if (glass) MaterialTheme.typography.titleMedium else LocalTextStyle.current)
-                                Text(if (glass) collectionSummary(p.songs) else "${p.songs.size} songs", style = MaterialTheme.typography.bodySmall,
+                                Text(tr(if (glass) collectionSummary(p.songs) else "${p.songs.size} songs"), style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Icon(Icons.Default.ChevronRight, null)
@@ -363,7 +369,7 @@ fun LibraryScreen() {
                 if (filter == "All" || filter == title || (filter == "Playlists" && kind == "playlist")) {
                     val shown = librarySavedRefs(refs, query, sort)
                     if (!glass || filter != title) item { SectionTitle(title) }
-                    if (shown.isEmpty()) item { Text(if (query.isBlank()) "Nothing saved yet. Save $kind collections while browsing YouTube Music." else "No saved collections match your search.",
+                    if (shown.isEmpty()) item { Text(tr(if (query.isBlank()) "Nothing saved yet. Save $kind collections while browsing YouTube Music." else "No saved collections match your search."),
                         Modifier.padding(horizontal = 24.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     items(shown, key = { "$kind-${it.id}" }) { SavedLibraryRow(kind, it) }
                 }
@@ -373,11 +379,11 @@ fun LibraryScreen() {
     if (create) PlaylistNameDialog("New playlist", onDismiss = { create = false }) { Nav.go(Screen.LocalPlaylist(Library.createPlaylist(it))) }
     if (linkImport) LinkImportDialog { linkImport = false }
     if (fileImport) FileImportDialog({ fileImport = false }) { p -> Nav.go(Screen.LocalPlaylist(Library.createPlaylist(p.name, p.songs))) }
-    imported?.let { p -> AlertDialog(onDismissRequest = { imported = null }, title = { Text("Import ${p.name}?") },
-        text = { Text("Create a new local playlist with ${p.songs.size} songs. Existing playlists will not be changed.") },
-        confirmButton = { TextButton({ Nav.go(Screen.LocalPlaylist(Library.createPlaylist(p.name, p.songs))); imported = null }) { Text("Import") } },
-        dismissButton = { TextButton({ imported = null }) { Text("Cancel") } }) }
-    message?.let { msg -> AlertDialog(onDismissRequest = { message = null }, text = { Text(msg) }, confirmButton = { TextButton({ message = null }) { Text("OK") } }) }
+    imported?.let { p -> AlertDialog(onDismissRequest = { imported = null }, title = { Text(tr("Import {0}?", p.name)) },
+        text = { Text(tr("Create a new local playlist with {0} songs. Existing playlists will not be changed.", p.songs.size)) },
+        confirmButton = { TextButton({ Nav.go(Screen.LocalPlaylist(Library.createPlaylist(p.name, p.songs))); imported = null }) { Text(tr("Import")) } },
+        dismissButton = { TextButton({ imported = null }) { Text(tr("Cancel")) } }) }
+    message?.let { msg -> AlertDialog(onDismissRequest = { message = null }, text = { Text(tr(msg)) }, confirmButton = { TextButton({ message = null }) { Text("OK") } }) }
 }
 
 @Composable
@@ -437,8 +443,8 @@ private fun AccountLibrary(modifier: Modifier, header: @Composable () -> Unit) {
                 if (glass) GlassLibraryMessage(Icons.Default.WifiOff, message) {
                     GlassCatalogAction("Open downloads", open, icon = Icons.Default.Download)
                 } else Column {
-                    Text(message, Modifier.padding(24.dp))
-                    TextButton(open, Modifier.padding(horizontal = 24.dp).pointerHoverIcon(PointerIcon.Hand)) { Text("Open downloads") }
+                    Text(tr(message), Modifier.padding(24.dp))
+                    TextButton(open, Modifier.padding(horizontal = 24.dp).pointerHoverIcon(PointerIcon.Hand)) { Text(tr("Open downloads")) }
                 }
             }
             return@VScrollColumn
@@ -450,8 +456,8 @@ private fun AccountLibrary(modifier: Modifier, header: @Composable () -> Unit) {
                 if (glass) GlassLibraryMessage(Icons.Default.AccountCircle, message) {
                     GlassCatalogAction("Open Settings", open, icon = Icons.Default.Settings)
                 } else Column {
-                    Text(message, Modifier.padding(24.dp))
-                    TextButton(open, Modifier.padding(horizontal = 24.dp)) { Text("Open Settings") }
+                    Text(tr(message), Modifier.padding(24.dp))
+                    TextButton(open, Modifier.padding(horizontal = 24.dp)) { Text(tr("Open Settings")) }
                 }
             }
             return@VScrollColumn
@@ -462,14 +468,14 @@ private fun AccountLibrary(modifier: Modifier, header: @Composable () -> Unit) {
                     if (glass) GlassCatalogAction(name, { tab = name }, selected = tab == name)
                     else FilterChip(tab == name, { tab = name }, { Text(name) })
                 }
-                IconButton({ refresh++ }, enabled = !busy) { Icon(Icons.Default.Refresh, "Refresh account library") }
+                IconButton({ refresh++ }, enabled = !busy) { Icon(Icons.Default.Refresh, tr("Refresh account library")) }
             }
         }
         item { LibrarySearch(query, { query = it }, sort, { sort = it }, listOf("Original order", "Title")) }
         items(shown, key = { it.id }) { ItemRow(it, songs, "YouTube $tab") }
-        if (shown.isEmpty() && !busy && error == null) item { Text("No items in this collection.", Modifier.padding(24.dp)) }
+        if (shown.isEmpty() && !busy && error == null) item { Text(tr("No items in this collection."), Modifier.padding(24.dp)) }
         if (busy) item { Loading(Modifier.fillMaxWidth().height(80.dp)) }
-        error?.let { msg -> item { Column(Modifier.padding(24.dp)) { Text(msg, color = MaterialTheme.colorScheme.error); TextButton({ refresh++ }) { Text("Retry") } } } }
+        error?.let { msg -> item { Column(Modifier.padding(24.dp)) { Text(tr(msg), color = MaterialTheme.colorScheme.error); TextButton({ refresh++ }) { Text(tr("Retry")) } } } }
         if (continuation != null && !busy) item {
             TextButton({
                 val token = continuation ?: return@TextButton
@@ -483,7 +489,7 @@ private fun AccountLibrary(modifier: Modifier, header: @Composable () -> Unit) {
                     catch (_: Exception) { if (tab == currentTab) error = "Could not load more items. Try again." }
                     finally { if (tab == currentTab) busy = false }
                 }
-            }, Modifier.padding(horizontal = 24.dp)) { Text("Load more") }
+            }, Modifier.padding(horizontal = 24.dp)) { Text(tr("Load more")) }
         }
     }
 }
@@ -501,17 +507,24 @@ fun SongListScreen(title: String, kind: String) {
         "liked" -> lib.liked
         "history" -> lib.history
         "downloads" -> downloadedSongs(lib)
+        "offline", "cache" -> {
+            val tracks by com.utaloom.playback.streamCache.tracks.collectAsState()
+            val owner = com.utaloom.playback.cacheOwner(settings)
+            val downloads = if (kind == "offline") downloadedSongs(lib) else emptyList()
+            (downloads + tracks.filter { it.owner == owner }.map { it.song }).distinctBy { it.id }
+        }
         "top" -> knownSongs(lib).filter { (lib.playCounts[it.id] ?: 0) > 0 }.sortedByDescending { lib.playCounts[it.id] ?: 0 }
         else -> emptyList()
     }
     val shown = visibleSongs(source, query, sort, settings.hideExplicit)
     val glass = isUtaloomGlass
     VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-        item { SongsHeader(title, shown, showControls = source.isNotEmpty()) }
+        item { SongsHeader(tr(title), shown, showControls = source.isNotEmpty()) }
         if (glass && source.isEmpty()) {
             item {
                 val (icon, message) = when (kind) {
-                    "downloads" -> Icons.Default.Download to "Download songs to listen offline. They’ll appear here."
+                    "cache" -> Icons.Default.MusicNote to "Complete streams will appear here."
+                    "offline", "downloads" -> Icons.Default.Download to "Download songs to listen offline. They’ll appear here."
                     "liked" -> Icons.Default.FavoriteBorder to "Tap the heart on a song to save it here."
                     "history" -> Icons.Default.History to "Songs you play will appear here."
                     "top" -> Icons.Default.Equalizer to "Your most played songs will appear here."
@@ -521,11 +534,11 @@ fun SongListScreen(title: String, kind: String) {
             }
             return@VScrollColumn
         }
-        if (kind == "history") item { TextButton({ clear = true }, Modifier.padding(horizontal = 24.dp), enabled = lib.history.isNotEmpty()) { Text("Clear listening history") } }
+        if (kind == "history") item { TextButton({ clear = true }, Modifier.padding(horizontal = 24.dp), enabled = lib.history.isNotEmpty()) { Text(tr("Clear listening history")) } }
         item { LibrarySearch(query, { query = it }, sort, { sort = it }) }
-        if (shown.isEmpty()) item { Text(if (query.isBlank()) "No songs here yet." else "No songs match your search.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (shown.isEmpty()) item { Text(tr(if (query.isBlank()) "No songs here yet." else "No songs match your search."), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         itemsIndexed(shown, key = { _, song -> song.id }) { i, song -> SongRow(song, { Player.playQueue(shown, i, title) }, playing = player.current?.id == song.id,
-            trailing = { if (kind == "top") Text("${lib.playCounts[song.id] ?: 0} plays", style = MaterialTheme.typography.bodySmall) }) }
+            trailing = { if (kind == "top") Text(tr("${lib.playCounts[song.id] ?: 0} plays"), style = MaterialTheme.typography.bodySmall) }) }
     }
     if (clear) LibraryConfirm("Clear listening history?", "All locally recorded history, play counts and listening statistics will be removed. Liked songs and playlists are kept.", { clear = false }) {
         Library.clearListeningHistory()
@@ -582,6 +595,7 @@ fun LocalPlaylistScreen(id: String) {
             item {
                 FlowRow(Modifier.fillMaxWidth().padding(horizontal = edge),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PinAction(com.utaloom.data.HomePin("local", SavedRef(id, playlist.name)))
                     if (glass) {
                         GlassCatalogAction("Add songs", { add = true }, icon = Icons.Default.Add)
                         GlassCatalogAction("Rename", { rename = true }, icon = Icons.Default.Edit)
@@ -589,20 +603,20 @@ fun LocalPlaylistScreen(id: String) {
                         Box {
                             GlassCatalogIcon(Icons.Default.MoreHoriz, "Playlist options", { open = true })
                             DropdownMenu(open, { open = false }) {
-                                DropdownMenuItem({ Text("Export JSON") }, { open = false; exportJson() }, enabled = !fileBusy)
-                                DropdownMenuItem({ Text("Import songs") }, { open = false; importJson() }, enabled = !fileBusy)
-                                DropdownMenuItem({ Text("Import CSV / M3U") }, { open = false; fileImport = true }, enabled = !fileBusy)
+                                DropdownMenuItem({ Text(tr("Export JSON")) }, { open = false; exportJson() }, enabled = !fileBusy)
+                                DropdownMenuItem({ Text(tr("Import songs")) }, { open = false; importJson() }, enabled = !fileBusy)
+                                DropdownMenuItem({ Text(tr("Import CSV / M3U")) }, { open = false; fileImport = true }, enabled = !fileBusy)
                                 HorizontalDivider()
-                                DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { open = false; delete = true })
+                                DropdownMenuItem({ Text(tr("Delete"), color = MaterialTheme.colorScheme.error) }, { open = false; delete = true })
                             }
                         }
                     } else {
-                        TextButton({ rename = true }) { Text("Rename") }
-                        TextButton({ add = true }) { Text("Add songs") }
-                        TextButton(::exportJson, enabled = !fileBusy) { Text("Export JSON") }
-                        TextButton(::importJson, enabled = !fileBusy) { Text("Import songs") }
-                        TextButton({ fileImport = true }, enabled = !fileBusy) { Text("Import CSV / M3U") }
-                        TextButton({ delete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                        TextButton({ rename = true }) { Text(tr("Rename")) }
+                        TextButton({ add = true }) { Text(tr("Add songs")) }
+                        TextButton(::exportJson, enabled = !fileBusy) { Text(tr("Export JSON")) }
+                        TextButton(::importJson, enabled = !fileBusy) { Text(tr("Import songs")) }
+                        TextButton({ fileImport = true }, enabled = !fileBusy) { Text(tr("Import CSV / M3U")) }
+                        TextButton({ delete = true }) { Text(tr("Delete"), color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
@@ -611,7 +625,7 @@ fun LocalPlaylistScreen(id: String) {
                 return@VScrollColumn
             }
             item { LibrarySearch(query, { query = it }, sort, { sort = it }) }
-            if (shown.isEmpty()) item { Text(if (playlist.songs.isEmpty()) "Add songs from your library, search, or import a JSON playlist." else "No songs match the current filters.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (shown.isEmpty()) item { Text(tr(if (playlist.songs.isEmpty()) "Add songs from your library, search, or import a JSON playlist." else "No songs match the current filters."), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             val reorder = query.isBlank() && sort == "Original order" && (!settings.hideExplicit || playlist.songs.none { it.explicit })
             itemsIndexed(shown, key = { _, song -> song.id }) { i, song ->
                 val original = if (reorder && shown.size != playlist.songs.size) playlist.songs.indexOfFirst { it.id == song.id } else i
@@ -637,11 +651,11 @@ fun LocalPlaylistScreen(id: String) {
     remove?.let { song -> LibraryConfirm("Remove song?", "Remove ${song.title} from ${playlist.name}?", { remove = null }) { Library.removeFromPlaylist(id, song.id) } }
     if (add) AddPlaylistSongsDialog(id) { add = false }
     if (fileImport) FileImportDialog({ fileImport = false }) { p -> Library.addToPlaylist(id, p.songs) }
-    imported?.let { p -> AlertDialog(onDismissRequest = { imported = null }, title = { Text("Add songs from ${p.name}?") },
-        text = { Text("Add ${p.songs.count { s -> playlist.songs.none { it.id == s.id } }} new songs to ${playlist.name}. Existing songs and their order will be kept.") },
-        confirmButton = { TextButton({ Library.addToPlaylist(id, p.songs); imported = null }) { Text("Add songs") } },
-        dismissButton = { TextButton({ imported = null }) { Text("Cancel") } }) }
-    message?.let { msg -> AlertDialog(onDismissRequest = { message = null }, text = { Text(msg) }, confirmButton = { TextButton({ message = null }) { Text("OK") } }) }
+    imported?.let { p -> AlertDialog(onDismissRequest = { imported = null }, title = { Text(tr("Add songs from {0}?", p.name)) },
+        text = { Text(tr("Add {0} new songs to {1}. Existing songs and their order will be kept.", p.songs.count { s -> playlist.songs.none { it.id == s.id } }, playlist.name)) },
+        confirmButton = { TextButton({ Library.addToPlaylist(id, p.songs); imported = null }) { Text(tr("Add songs")) } },
+        dismissButton = { TextButton({ imported = null }) { Text(tr("Cancel")) } }) }
+    message?.let { msg -> AlertDialog(onDismissRequest = { message = null }, text = { Text(tr(msg)) }, confirmButton = { TextButton({ message = null }) { Text("OK") } }) }
 }
 
 @Composable
@@ -672,20 +686,20 @@ private fun AddPlaylistSongsDialog(id: String, onDismiss: () -> Unit) {
             finally { busy = false }
         }
     }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Add songs") }, text = {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr("Add songs")) }, text = {
         VScrollColumn(Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(max = 350.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 if (glass) GlassSearchField(query, { query = it }, "Find songs",
                     onSearch = if (settings.offlineMode) null else ({ searchOnline() }))
-                else OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Find songs") })
+                else OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(tr("Find songs")) })
             }
             item {
                 val label = if (busy) "Searching…" else "Search YouTube Music"
                 if (glass) GlassCatalogAction(label, ::searchOnline, icon = Icons.Default.Search, enabled = canSearch)
-                else TextButton(::searchOnline, enabled = canSearch) { Text(label) }
+                else TextButton(::searchOnline, enabled = canSearch) { Text(tr(label)) }
             }
-            error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-            if (choices.isEmpty()) item { Text("No matching songs. Search YouTube Music above.", Modifier.padding(12.dp)) }
+            error?.let { item { Text(tr(it), color = MaterialTheme.colorScheme.error) } }
+            if (choices.isEmpty()) item { Text(tr("No matching songs. Search YouTube Music above."), Modifier.padding(12.dp)) }
             items(choices, key = { it.id }) { song ->
                 val interaction = rememberControlInteraction()
                 val row = if (glass) Modifier.desktopControl(interaction) else Modifier
@@ -705,8 +719,8 @@ private fun AddPlaylistSongsDialog(id: String, onDismiss: () -> Unit) {
                 }
             }
         }
-    }, confirmButton = { TextButton({ Library.addToPlaylist(id, (knownSongs(lib) + results).distinctBy { it.id }.filter { it.id in selected }); onDismiss() }, enabled = selected.isNotEmpty()) { Text("Add ${selected.size} songs") } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+    }, confirmButton = { TextButton({ Library.addToPlaylist(id, (knownSongs(lib) + results).distinctBy { it.id }.filter { it.id in selected }); onDismiss() }, enabled = selected.isNotEmpty()) { Text(tr("Add {0} songs", selected.size)) } },
+        dismissButton = { TextButton(onDismiss) { Text(tr("Cancel")) } })
 }
 
 @Composable
@@ -721,9 +735,9 @@ private fun FileImportDialog(onDismiss: () -> Unit, onImport: (LocalPlaylist) ->
     var job by remember { mutableStateOf<Job?>(null) }
     fun dismiss() { job?.cancel(); onDismiss() }
     DisposableEffect(Unit) { onDispose { job?.cancel() } }
-    AlertDialog(onDismissRequest = { dismiss() }, title = { Text("Import Spotify CSV / M3U") }, text = {
+    AlertDialog(onDismissRequest = { dismiss() }, title = { Text(tr("Import Spotify CSV / M3U")) }, text = {
         Column(Modifier.widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Choose an Exportify-style Spotify CSV or a UTF-8 M3U with YouTube video links only. Other URLs and local paths are rejected, never opened. Files are limited to 10 MiB / 20,000 tracks.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("Choose an Exportify-style Spotify CSV or a UTF-8 M3U with YouTube video links only. Other URLs and local paths are rejected, never opened. Files are limited to 10 MiB / 20,000 tracks."), style = MaterialTheme.typography.bodySmall)
             OutlinedButton({
                 busy = true
                 error = null
@@ -741,10 +755,10 @@ private fun FileImportDialog(onDismiss: () -> Unit, onImport: (LocalPlaylist) ->
                     catch (e: Exception) { error = (e as? IllegalArgumentException)?.message ?: "Could not read this UTF-8 playlist file." }
                     finally { busy = false }
                 }
-            }, enabled = !busy) { Text("Choose file") }
+            }, enabled = !busy) { Text(tr("Choose file")) }
             source?.let { file ->
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy && result == null,
-                    label = { Text("Playlist name") }, isError = playlistNameError(name) != null,
+                    label = { Text(tr("Playlist name")) }, isError = playlistNameError(name) != null,
                     supportingText = { Text(playlistNameError(name) ?: "${file.tracks.size} tracks parsed. No library changes yet.") })
                 if (result == null && !busy) VScrollBox(Modifier.heightIn(max = 160.dp)) {
                     Column { file.tracks.take(5).forEach { Text("${it.title}${if (it.artist.isBlank()) "" else " • ${it.artist}"}", maxLines = 2, overflow = TextOverflow.Ellipsis) } }
@@ -753,17 +767,17 @@ private fun FileImportDialog(onDismiss: () -> Unit, onImport: (LocalPlaylist) ->
             progress?.let { ImportProgress(it) }
             if (busy && progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             result?.let { matched ->
-                Text("${matched.playlist.songs.size} unique matches, ${matched.missing.size} not found. Nothing is saved until you confirm below.")
+                Text(tr("{0} unique matches, {1} not found. Nothing is saved until you confirm below.", matched.playlist.songs.size, matched.missing.size))
                 if (matched.missing.isNotEmpty()) VScrollBox(Modifier.heightIn(max = 140.dp)) {
                     Column { matched.missing.take(20).forEach { Text(it, maxLines = 2, style = MaterialTheme.typography.bodySmall, overflow = TextOverflow.Ellipsis) } }
                 }
             }
-            if (source != null && result == null) Text("Matching sends track titles and artists to YouTube Music. Cancel at any time without saving a partial playlist.", style = MaterialTheme.typography.bodySmall)
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (source != null && result == null) Text(tr("Matching sends track titles and artists to YouTube Music. Cancel at any time without saving a partial playlist."), style = MaterialTheme.typography.bodySmall)
+            error?.let { Text(tr(it), color = MaterialTheme.colorScheme.error) }
         }
     }, confirmButton = {
         val matched = result
-        if (matched != null) TextButton({ onImport(matched.playlist); onDismiss() }, enabled = !busy && matched.playlist.songs.isNotEmpty()) { Text("Import ${matched.playlist.songs.size} songs") }
+        if (matched != null) TextButton({ onImport(matched.playlist); onDismiss() }, enabled = !busy && matched.playlist.songs.isNotEmpty()) { Text(tr("Import {0} songs", matched.playlist.songs.size)) }
         else TextButton({
             val file = source ?: return@TextButton
             busy = true
@@ -779,8 +793,8 @@ private fun FileImportDialog(onDismiss: () -> Unit, onImport: (LocalPlaylist) ->
                 catch (e: Exception) { error = "${(e as? IllegalArgumentException)?.message ?: "Matching failed. Check your connection."} Nothing was imported." }
                 finally { busy = false; progress = null }
             }
-        }, enabled = !busy && source != null && playlistNameError(name) == null) { Text("Match on YouTube Music") }
-    }, dismissButton = { TextButton({ dismiss() }) { Text("Cancel") } })
+        }, enabled = !busy && source != null && playlistNameError(name) == null) { Text(tr("Match on YouTube Music")) }
+    }, dismissButton = { TextButton({ dismiss() }) { Text(tr("Cancel")) } })
 }
 
 @Composable
@@ -790,16 +804,16 @@ private fun LinkImportDialog(onDismiss: () -> Unit) {
     // Finished or failed while the dialog is open: open the new playlist, the app shell shows the summary.
     LaunchedEffect(Unit) { PlaylistImports.events.collect { e -> if (e is PlaylistImports.Done) Nav.go(Screen.LocalPlaylist(e.playlistId)); onDismiss() } }
     val p = progress
-    AlertDialog(onDismissRequest = { if (p == null) onDismiss() }, title = { Text("Import playlist from link") }, text = {
+    AlertDialog(onDismissRequest = { if (p == null) onDismiss() }, title = { Text(tr("Import playlist from link")) }, text = {
         Column(Modifier.widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = p == null, label = { Text("Spotify or YouTube Music link") })
-            Text("Public playlists only. Spotify tracks are matched on YouTube Music, so large playlists take a while. You can keep using Utaloom while it runs in the background.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = p == null, label = { Text(tr("Spotify or YouTube Music link")) })
+            Text(tr("Public playlists only. Spotify tracks are matched on YouTube Music, so large playlists take a while. You can keep using Utaloom while it runs in the background."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (p != null) ImportProgress(p)
         }
     }, confirmButton = {
-        if (p == null) TextButton({ PlaylistImports.start(url) }, enabled = url.isNotBlank()) { Text("Import") }
-        else TextButton({ PlaylistImports.toBackground(); onDismiss() }) { Text("Run in background") }
-    }, dismissButton = { TextButton({ PlaylistImports.cancel(); onDismiss() }) { Text("Cancel") } })
+        if (p == null) TextButton({ PlaylistImports.start(url) }, enabled = url.isNotBlank()) { Text(tr("Import")) }
+        else TextButton({ PlaylistImports.toBackground(); onDismiss() }) { Text(tr("Run in background")) }
+    }, dismissButton = { TextButton({ PlaylistImports.cancel(); onDismiss() }) { Text(tr("Cancel")) } })
 }
 
 @Composable
@@ -807,7 +821,7 @@ internal fun ImportProgress(p: PlaylistImports.Progress, modifier: Modifier = Mo
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (p.total == 0) LinearProgressIndicator(Modifier.fillMaxWidth())
         else LinearProgressIndicator(progress = { p.done.toFloat() / p.total }, modifier = Modifier.fillMaxWidth())
-        Text(if (p.total == 0) "Loading playlist…" else "Matching ${p.done} / ${p.total} tracks (${p.done * 100 / p.total}%)", style = MaterialTheme.typography.bodySmall)
+        Text(tr(if (p.total == 0) "Loading playlist…" else "Matching ${p.done} / ${p.total} tracks (${p.done * 100 / p.total}%)"), style = MaterialTheme.typography.bodySmall)
     }
 }
 

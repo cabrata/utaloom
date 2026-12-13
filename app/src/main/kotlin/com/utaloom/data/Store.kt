@@ -69,6 +69,13 @@ data class IslandAnchor(val monitorId: String, val centerX: Float, val topY: Flo
 
 @Serializable
 data class Settings(
+    val interfaceLanguage: String = "en",
+    val streamCacheMb: Int = 512,
+    val spotifyClientId: String = "",
+    val autoSleepEnabled: Boolean = false,
+    val autoSleepStart: Int = 22 * 60,
+    val autoSleepEnd: Int = 5 * 60,
+    val autoSleepMinutes: Int = 30,
     val darkMode: String = "system", // system | dark | light | black
     val appStyle: String = "material", // material | glass
     val dynamicColor: Boolean = true,
@@ -226,8 +233,19 @@ data class LibraryState(
     val listeningByDay: Map<String, Long> = emptyMap(), // ISO local date -> actual listening milliseconds
     val listeningDays: Map<String, Map<String, Long>> = emptyMap(), // ISO local date -> song ID -> actual listening milliseconds
     val songCatalog: Map<String, Song> = emptyMap(),
+    val speedDial: List<HomePin> = emptyList(),
     val lyricsOffsets: Map<String, Long> = emptyMap(), // song ID -> lyric clock offset in milliseconds
 )
+
+@Serializable
+data class HomePin(val kind: String, val ref: SavedRef, val song: Song? = null) {
+    val key get() = "$kind/${ref.id}"
+}
+
+internal fun LibraryState.togglePin(pin: HomePin): LibraryState {
+    val rest = speedDial.filterNot { it.key == pin.key }
+    return copy(speedDial = if (rest.size == speedDial.size) listOf(pin) + rest else rest)
+}
 
 @Serializable
 data class SavedRef(val id: String, val title: String, val subtitle: String? = null, val thumbnail: String? = null, val playlistId: String? = null)
@@ -282,6 +300,8 @@ class JsonStore<T>(private val file: File, initial: () -> T, private val seriali
 }
 
 object Stores {
+    val recognition = JsonStore(Paths.dir.resolve("recognition.json"), { emptyList() },
+        kotlinx.serialization.builtins.ListSerializer(com.utaloom.recognition.RecognitionResult.serializer()))
     val settings = JsonStore(Paths.dir.resolve("settings.json"), ::Settings, Settings.serializer())
     val library = JsonStore(Paths.dir.resolve("library.json"), ::LibraryState, LibraryState.serializer())
     val queue = JsonStore(Paths.dir.resolve("queue.json"), ::PersistedQueue, PersistedQueue.serializer())
@@ -295,7 +315,7 @@ object Stores {
     }
 
     fun flushAll() {
-        settings.flush(); library.flush(); queue.flush()
+        settings.flush(); library.flush(); queue.flush(); recognition.flush()
     }
 }
 
@@ -358,7 +378,7 @@ object Library {
     }
 
     fun renamePlaylist(id: String, name: String) = editPlaylist(id) { it.copy(name = name) }
-    fun deletePlaylist(id: String) = store.update { s -> s.copy(playlists = s.playlists.filterNot { it.id == id }) }
+    fun deletePlaylist(id: String) = store.update { s -> s.copy(playlists = s.playlists.filterNot { it.id == id }, speedDial = s.speedDial.filterNot { it.kind == "local" && it.ref.id == id }) }
     fun addToPlaylist(id: String, songs: List<Song>) = editPlaylist(id) { p ->
         p.copy(songs = p.songs + songs.filter { n -> p.songs.none { it.id == n.id } })
     }

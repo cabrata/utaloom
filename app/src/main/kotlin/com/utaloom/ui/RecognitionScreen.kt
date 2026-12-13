@@ -59,7 +59,7 @@ import com.utaloom.recognition.VibraSignature
 @Composable
 fun RecognitionScreen() {
     val scope = rememberCoroutineScope()
-    val controller = remember { RecognitionController(scope, Stores.settings.state) }
+    val controller = remember { RecognitionController(scope, Stores.settings.state).apply { useHistory(Stores.recognition) } }
     val state by controller.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
     var consent by remember { mutableStateOf(false) }
@@ -109,9 +109,9 @@ internal fun RecognitionContent(
     ) {
         item {
             Column(Modifier.widthIn(max = 680.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Identify a song", style = MaterialTheme.typography.headlineMedium)
-                Text("Play music near your microphone, then record a short sample.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Uses Shazam's recognition service. Availability and matches are not guaranteed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("Identify a song"), style = MaterialTheme.typography.headlineMedium)
+                Text(tr("Play music near your microphone, then record a short sample."), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("Uses Shazam's recognition service. Availability and matches are not guaranteed."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         item {
@@ -123,35 +123,35 @@ internal fun RecognitionContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(consent, onCheckedChange = null, enabled = !state.busy && !offline)
-                    Text("Record up to ${VibraSignature.MAX_SECONDS} seconds and send audio fingerprint to Shazam to identify song", Modifier.weight(1f).padding(start = 8.dp))
+                    Text(tr("Record up to {0} seconds and send audio fingerprint to Shazam to identify song", VibraSignature.MAX_SECONDS), Modifier.weight(1f).padding(start = 8.dp))
                 }
-                Text("Only the fingerprint is sent, not raw audio. Audio stays in memory for this attempt and is not saved. Recognition history stays here until you leave this screen.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(microphoneLabel(state.microphone), style = MaterialTheme.typography.bodySmall)
-                if (offline) Text("Offline mode is on. Recording and recognition are disabled.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("Only the fingerprint is sent, not raw audio. Audio stays in memory for this attempt and is not saved. The last 20 matches are saved on this device until you clear them."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr(microphoneLabel(state.microphone)), style = MaterialTheme.typography.bodySmall)
+                if (offline) Text(tr("Offline mode is on. Recording and recognition are disabled."), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (state.busy) {
                     val progress = if (state.phase == RecognitionPhase.RECORDING) state.recordedSeconds.toFloat() / VibraSignature.MAX_SECONDS else 1f
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    Text(when (state.phase) {
-                        RecognitionPhase.RECORDING -> if (state.microphone == MicrophoneStatus.OPEN) "Recording ${state.recordedSeconds} / ${VibraSignature.MAX_SECONDS} seconds" else "Opening microphone..."
+                    Text(tr(when (state.phase) {
+                        RecognitionPhase.RECORDING -> if (state.microphone == MicrophoneStatus.OPEN) tr("Recording {0} / {1} seconds", state.recordedSeconds, VibraSignature.MAX_SECONDS) else "Opening microphone..."
                         RecognitionPhase.PROCESSING -> "Microphone closed. Creating audio fingerprint..."
                         else -> "Microphone closed. Identifying with Shazam..."
-                    })
-                    OutlinedButton(onCancel, modifier = actionModifier()) { Text("Cancel recognition") }
+                    }))
+                    OutlinedButton(onCancel, modifier = actionModifier()) { Text(tr("Cancel recognition")) }
                 } else {
                     Button(onStart, enabled = consent && !offline, modifier = actionModifier(consent && !offline)) {
-                        Text(if (state.phase == RecognitionPhase.READY) "Record and identify" else "Record again")
+                        Text(tr(if (state.phase == RecognitionPhase.READY) "Record and identify" else "Record again"))
                     }
                 }
                 state.message?.let {
-                    Text(it, color = if (state.phase == RecognitionPhase.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr(it), color = if (state.phase == RecognitionPhase.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                linkError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                linkError?.let { Text(tr(it), color = MaterialTheme.colorScheme.error) }
             }
         }
         state.result?.let { result ->
             item {
                 Column(Modifier.widthIn(max = 680.dp).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Recognized song", style = MaterialTheme.typography.titleLarge)
+                    Text(tr("Recognized song"), style = MaterialTheme.typography.titleLarge)
                     RecognitionSong(result, !offline, onSearch, onOpenLink)
                 }
             }
@@ -159,8 +159,8 @@ internal fun RecognitionContent(
         if (state.history.isNotEmpty()) {
             item {
                 FlowRow(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("This session", style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClearHistory, modifier = actionModifier()) { Text("Clear recognition history") }
+                    Text(tr("Recognition history"), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClearHistory, modifier = actionModifier()) { Text(tr("Clear recognition history")) }
                 }
             }
             items(state.history.filterNot { it == state.result }) { result -> RecognitionSong(result, !offline, onSearch, onOpenLink) }
@@ -175,7 +175,7 @@ private fun RecognitionSong(result: RecognitionResult, online: Boolean, onSearch
             if (online && result.coverArtUrl != null) AsyncImage(
                 result.coverArtUrl, "Cover art for ${result.title}", Modifier.size(80.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop,
             ) else Box(Modifier.size(80.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                Text("No art", style = MaterialTheme.typography.labelSmall)
+                Text(tr("No art"), style = MaterialTheme.typography.labelSmall)
             }
             SelectionContainer(Modifier.weight(1f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -185,8 +185,8 @@ private fun RecognitionSong(result: RecognitionResult, online: Boolean, onSearch
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ onSearch(result) }, enabled = online, modifier = actionModifier(online)) { Text("Search YouTube Music") }
-            result.shazamUrl?.let { url -> TextButton({ onOpenLink(url) }, enabled = online, modifier = actionModifier(online)) { Text("Open in Shazam") } }
+            OutlinedButton({ onSearch(result) }, enabled = online, modifier = actionModifier(online)) { Text(tr("Search YouTube Music")) }
+            result.shazamUrl?.let { url -> TextButton({ onOpenLink(url) }, enabled = online, modifier = actionModifier(online)) { Text(tr("Open in Shazam")) } }
         }
     }
 }

@@ -7,8 +7,8 @@ Reference: [cabrata/utaloom-android](https://github.com/cabrata/utaloom-android)
 | Area | Desktop behavior | Boundary |
 | --- | --- | --- |
 | App style | Material and Utaloom Glass, artwork-led chrome, library shelf, lightweight local playlist rows | Desktop Compose rendering, not Android runtime shaders |
-| Themes and Settings | System, light, dark, true black; Android grouped category index and detail pages, search and keyboard Back | Existing interface text remains English |
-| Player and Home | Width-aware Quick picks, listening grid and carousels, a side rail in wide windows, adaptive timeline and compact playback controls | Windows reuses a borderless player so Esc restores the previous view and scale |
+| Themes and Settings | System, light, dark, true black; Android grouped category index and detail pages, search and keyboard Back | English and Bahasa Indonesia are selected independently of the content and lyrics languages. Provider metadata stays in its original language |
+| Player and Home | Speed Dial pins for songs, albums, artists and playlists, width-aware Quick picks, listening grid and carousels, a side rail in wide windows, adaptive timeline and compact playback controls | Windows reuses a borderless player so Esc restores the previous view and scale |
 | Expanded player | Artwork swipes, inline lyrics and queue, expanded lyric view and Glass output controls below the cover | Very short windows can scroll. Guests cannot skip tracks by swiping |
 | Collections | Responsive search results, album and playlist artwork, library folders and grouped settings | Column counts follow the available pane and font scale |
 | Content filters | Explicit songs, video songs and YouTube Shorts playlist filters; video metadata retained in local songs and backups | Shorts use YouTube SS playlist metadata, not guessed duration |
@@ -19,13 +19,21 @@ Reference: [cabrata/utaloom-android](https://github.com/cabrata/utaloom-android)
 | Lyrics | lrc.red first default source, provider fallback, persistent positive cache, stable dated clock, RTL, per-song offset, text/PNG sharing | Existing custom provider ordering is retained; translation sends lyrics only after explicit confirmation |
 | Playback | Prepared-track crossfade, reduced-gap playback, repeat and room safeguards | Preloading is not sample-perfect gapless; short crossfades can fall back to gapless handoff when VLC reaches EOF before the fade window. Silence analysis is for downloaded files and confirmed ranges on replay |
 | Queue | Save displayed unique songs as a local playlist; restore shuffle order and repeat, remember queue/radio/error preferences | Local playlist model does not permit duplicate song IDs; room queues are not persisted |
-| Sleep timer | Durations, optional finish-current-song and transient five-second fade | No automatic time-window timer schedule |
+| Sleep timer | Durations, optional finish-current-song and transient five-second fade | An optional start/end window arms the timer once per window during playback, including across midnight |
 | Music alarms | Up to 16 daily/weekday local-playlist alarms, random first song, persistent attempted slots and DST handling | App must be running; no waking sleeping/powered-off computers or missed-alarm catch-up |
-| Recognition | Explicit microphone consent, up to 12 seconds in memory, Shazam fingerprint requests and transient session history | Live microphone and service matching not verified on this host |
-| Encore | Recorded-year selection, manual stories, measured top tracks/artists/days, local text/PNG summary | Old daily totals lack per-track rankings; no invented retrospective plays, best-part clips or autoplay soundtrack |
+| Recognition | Explicit microphone consent, up to 12 seconds in memory, Shazam fingerprint requests and the last 20 matches stored locally with a clear action | Live microphone and service matching not verified on this host |
+| Encore | Recorded-year selection, manual or timed stories with optional isolated VLC preview clips, measured top tracks/artists/days, local text/PNG summary | Older daily totals lack per-track rankings. Clips use YouTube replay markers when available and a time-based fallback otherwise |
 | Account | Explicit non-destructive liked-song/collection imports; opt-in future like/unlike writes; isolated pending changes; saved-identity switching and removal | Dedicated local credential store excluded from backup; switching disables like sync. No full bidirectional playlist editing |
 | Scrobbling | Persistent Last.fm/ListenBrainz retry, offline request guard, pending counts, retry and consent controls | Separate opt-in credentials required; bounded retention documented in Settings |
 | Backups | Portable merge-only JSON, reviewed safe preferences, dated records and lyric offsets | Credentials, account consent, custom endpoints and downloaded audio excluded; not Android database ZIP |
+
+## Playback and library additions
+
+- Streams with a known size support seekable bounded reads and a size-limited local cache. Add-ons, unknown lengths and direct-stream retries bypass the cache.
+- A buffering BitChord stream gets five seconds to recover before the player attempts YouTube at the last position. Starting YouTube streams have a fifteen-second recovery window.
+- AutoEq loads fixed-band profiles and maps them onto the native VLC equalizer. The Android parametric processor is platform-specific.
+- Spotify Library uses read-only Spotify authorization with PKCE and a registered Client ID. Matching runs in small batches on YouTube Music.
+- Glass chrome crossfades between softened sleeves and animates pointer hover and press states.
 
 ## Existing desktop capabilities retained
 
@@ -34,8 +42,7 @@ Bundled Chromium sign-in, Spotify Canvas, native equalizer, independent speed/pi
 ## Not ported
 
 - Android widgets, launcher/Quick Settings integration, Android alarms, AudioTrack/offload and GMS Cast APIs are not desktop APIs.
-- Bounded-range streaming playback needs a seekable transport adapter. Downloads use checked byte ranges; direct VLC streaming still excludes clients requiring bounded ranges.
-- Full interface translations, full playlist write-back, Android backup migration, automatic sleep schedules, complete proxy routing, managed streaming cache and Encore best-part clips remain unported.
+- More interface languages, full playlist write-back, Android backup migration and complete proxy routing remain unported.
 
 ## Visual direction and delivery checks
 
@@ -46,7 +53,7 @@ Bundled Chromium sign-in, Spotify Canvas, native equalizer, independent speed/pi
 - Wide Glass windows show text navigation at 1180 dp; narrower windows retain the rail or bottom navigation. This uses desktop width for readable destinations without taking space from small windows.
 - Expanded Glass controls use one frosted deck with a clear play button, beside artwork or lyrics. The background artwork stays at 9% opacity so secondary labels retain AA contrast. The main window keeps only navigation and the bottom player elevated; collections stay flat so covers remain the focal point.
 - UI UX Pro Max glass and Jetpack Compose guidance informed layered chrome, theme colors, visible focus and adaptive layout. Its generic music landing-page/font/palette recommendations were not applied to this existing desktop app.
-- Main app: ENERGY 1 / RHYTHM 2 / MOTION 1. Glass page changes stay immediate, with interaction feedback instead of decorative motion. Encore: ENERGY 2 / RHYTHM 2 / MOTION 1, manually advanced.
+- Main app: ENERGY 1 / RHYTHM 2 / MOTION 1. Glass page changes stay immediate, with interaction feedback instead of decorative motion. Encore supports manual controls and optional automatic progression.
 - Media dimensions come from explicit Compose sizes or bounded layout slots. No generated logos, avatars, customer claims or invented statistics.
 
 Run `gradlew.bat :shared:jvmTest :innertube:test :app:test` for the main checks. The Windows task `:app:packagedFullscreenTest` copies the app image, adds the test entry point to that copy and runs the bundled launcher, Java runtime and VLC with an isolated test profile. It checks fullscreen restoration, playback and layout changes in both styles. The log is in `app/build/packaged-test/profile/fullscreen.log`. Layout snapshots use local fixtures in `app/build/android-parity-ui`.

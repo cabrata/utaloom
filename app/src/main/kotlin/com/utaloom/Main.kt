@@ -137,21 +137,21 @@ internal fun runApp(exitProcessOnExit: Boolean) {
 
         if (isTraySupported) Tray(icon, state = trayState, tooltip = importing?.let { p -> if (p.total == 0) "Utaloom: importing playlist…" else "Utaloom: importing ${p.done} / ${p.total}" }
             ?: player.current?.let { "${it.title} • ${it.artistText}" } ?: "Utaloom", onAction = ::showMain, menu = {
-            Item(if (player.isPlaying) "Pause" else "Play", onClick = Player::playPause)
-            Item("Next", onClick = { Player.next() })
-            Item("Previous", onClick = Player::previous)
-            if (importing != null) { Separator(); Item("Cancel playlist import", onClick = PlaylistImports::cancel) }
+            Item(com.utaloom.ui.translateUi(if (player.isPlaying) "Pause" else "Play", settings.interfaceLanguage), onClick = Player::playPause)
+            Item(com.utaloom.ui.translateUi("Next", settings.interfaceLanguage), onClick = { Player.next() })
+            Item(com.utaloom.ui.translateUi("Previous", settings.interfaceLanguage), onClick = Player::previous)
+            if (importing != null) { Separator(); Item(com.utaloom.ui.translateUi("Cancel playlist import", settings.interfaceLanguage), onClick = PlaylistImports::cancel) }
             Separator()
-            Item("Show Utaloom", onClick = ::showMain)
-            Item("Mini player", onClick = DesktopWindows::showMini)
-            Item(if (settings.dynamicIslandEnabled && islandVisible) "Hide Dynamic Island" else "Show Dynamic Island", onClick = {
+            Item(com.utaloom.ui.translateUi("Show Utaloom", settings.interfaceLanguage), onClick = ::showMain)
+            Item(com.utaloom.ui.translateUi("Mini player", settings.interfaceLanguage), onClick = DesktopWindows::showMini)
+            Item(com.utaloom.ui.translateUi(if (settings.dynamicIslandEnabled && islandVisible) "Hide Dynamic Island" else "Show Dynamic Island", settings.interfaceLanguage), onClick = {
                 if (settings.dynamicIslandEnabled && islandVisible) DesktopWindows.closeIsland()
                 else {
                     if (!settings.dynamicIslandEnabled) Stores.settings.update { it.copy(dynamicIslandEnabled = true) }
                     DesktopWindows.showIsland()
                 }
             })
-            Item("Quit", onClick = ::quit)
+            Item(com.utaloom.ui.translateUi("Quit", settings.interfaceLanguage), onClick = ::quit)
         })
 
         val handleKey: (KeyEvent) -> Boolean = { e ->

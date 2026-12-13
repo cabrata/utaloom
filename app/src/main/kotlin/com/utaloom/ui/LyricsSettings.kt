@@ -97,16 +97,16 @@ private fun SettingsRow(title: String, description: String, content: @Composable
         if (maxWidth < 500.dp * LocalDensity.current.fontScale) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium)
-                    Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr(title), style = MaterialTheme.typography.titleMedium)
+                    Text(tr(description), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 content()
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium)
-                    Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr(title), style = MaterialTheme.typography.titleMedium)
+                    Text(tr(description), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 content()
             }
@@ -125,7 +125,7 @@ private fun DropdownSelector(selected: String, options: List<Pair<String, String
         DropdownMenu(open, { open = false }) {
             options.forEach { (key, label) ->
                 DropdownMenuItem(
-                    text = { Text(label) },
+                    text = { Text(tr(label)) },
                     onClick = {
                         onSelect(key)
                         open = false
@@ -164,9 +164,9 @@ private fun RomanizationLanguageList(saved: String, onChange: (String) -> Unit) 
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Romanization languages", style = MaterialTheme.typography.titleMedium)
+                Text(tr("Romanization languages"), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Choose which languages are romanized offline. Detection is song-aware, so Japanese Kanji lines are not mistaken for Chinese",
+                    tr("Choose which languages are romanized offline. Detection is song-aware, so Japanese Kanji lines are not mistaken for Chinese"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -215,7 +215,7 @@ fun LyricsSettings() {
 
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Text(
-            text = "Lyrics Romanization & Translation",
+            text = tr("Lyrics Romanization & Translation"),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
@@ -323,9 +323,9 @@ fun LyricsSettings() {
             if (TranslationProvider.fromId(s.lyricsTranslationProvider).requiresApiKey) {
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("DeepL API Key", style = MaterialTheme.typography.titleMedium)
+                        Text(tr("DeepL API Key"), style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Key ending with ':fx' automatically routes to api-free.deepl.com; otherwise api.deepl.com. Masked and stored locally.",
+                            tr("Key ending with ':fx' automatically routes to api-free.deepl.com; otherwise api.deepl.com. Masked and stored locally."),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -337,12 +337,12 @@ fun LyricsSettings() {
                             modifier = Modifier.fillMaxWidth(),
                             visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                             singleLine = true,
-                            placeholder = { Text("Enter DeepL Auth Key") },
+                            placeholder = { Text(tr("Enter DeepL Auth Key")) },
                             trailingIcon = {
                                 IconButton({ showApiKey = !showApiKey }) {
                                     Icon(
                                         if (showApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = if (showApiKey) "Hide key" else "Show key",
+                                        contentDescription = tr(if (showApiKey) "Hide key" else "Show key"),
                                     )
                                 }
                             },
@@ -362,7 +362,7 @@ fun LyricsSettings() {
                     ) {
                         Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                         Text(
-                            "Google Translate uses the public translate.googleapis.com endpoint. No API key is needed, but lyrics are sent to Google in plain text and the free endpoint has no uptime or quota guarantee.",
+                            tr("Google Translate uses the public translate.googleapis.com endpoint. No API key is needed, but lyrics are sent to Google in plain text and the free endpoint has no uptime or quota guarantee."),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -383,7 +383,7 @@ fun LyricsSettings() {
             ) {
                 Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                 Text(
-                    "Lyrics are translated strictly on demand when you click 'Translate' in the player lyrics view. Translation is never sent automatically on startup. DeepL uses your personal quota; Google Translate is free but sends lyrics to Google's public endpoint.",
+                    tr("Lyrics are translated strictly on demand when you click 'Translate' in the player lyrics view. Translation is never sent automatically on startup. DeepL uses your personal quota; Google Translate is free but sends lyrics to Google's public endpoint."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -398,7 +398,7 @@ fun LyricsSettings() {
                 LyricsTranslation.clearCache()
                 cacheCleared = true
             }) {
-                Text(if (cacheCleared) "Cache cleared" else "Clear cache")
+                Text(tr(if (cacheCleared) "Cache cleared" else "Clear cache"))
             }
         }
 

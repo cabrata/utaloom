@@ -61,7 +61,7 @@ internal fun GlassSearchField(
                 tint = if (focused) colors.primary else colors.onSurfaceVariant)
             Box(Modifier.weight(1f).padding(start = 9.dp, end = if (value.isEmpty()) 12.dp else 2.dp),
                 contentAlignment = Alignment.CenterStart) {
-                if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge,
+                if (value.isEmpty()) Text(tr(placeholder), style = MaterialTheme.typography.bodyLarge,
                     color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 input()
             }

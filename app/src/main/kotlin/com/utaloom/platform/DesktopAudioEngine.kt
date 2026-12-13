@@ -208,7 +208,16 @@ private class DesktopAudioEngine(
     override val rate: Float
         get() = player.status().rate().takeIf { it.isFinite() && it > 0f } ?: 1f
 
-    override fun load(url: String, headers: Map<String, String>, startPaused: Boolean): Boolean {
+    // Keep JNA callbacks strongly reachable until the native player has released its media.
+    private var rangeMedia: RangeMedia? = null
+
+    override fun loadStream(input: StreamInput, startPaused: Boolean) =
+        prepare(input.url, emptyMap(), startPaused, RangeMedia(input))
+
+    override fun load(url: String, headers: Map<String, String>, startPaused: Boolean) =
+        prepare(url, headers, startPaused, null)
+
+    private fun prepare(url: String, headers: Map<String, String>, startPaused: Boolean, media: RangeMedia?): Boolean {
         // ponytail: VLC supports User-Agent and Referer options, add a custom HTTP layer if other headers are required.
         val options = headers.mapNotNull { (name, value) ->
             when {
@@ -222,7 +231,10 @@ private class DesktopAudioEngine(
         )
         val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
         val device = if (windows) player.audio().outputDevice() else null
-        if (!player.media().prepare(url, *options.toTypedArray())) return false
+        val prepared = if (media == null) player.media().prepare(url, *options.toTypedArray())
+            else player.media().prepare(media, *options.toTypedArray())
+        if (!prepared) return false
+        rangeMedia = media
         if (windows) {
             // VLCJ prepare stops its subitem player and destroys the aout, including any preloaded stream volume.
             if (!player.audio().setOutput("directsound")) return false

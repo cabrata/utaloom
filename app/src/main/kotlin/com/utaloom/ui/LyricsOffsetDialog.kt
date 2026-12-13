@@ -18,15 +18,15 @@ import com.utaloom.data.Stores
 internal fun LyricsOffsetDialog(song: Song, offset: Long, onDismiss: () -> Unit) {
     var value by remember { mutableStateOf(offset.toString()) }
     val parsed = value.toLongOrNull()?.takeIf { it in -9999L..9999L }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Lyrics timing") }, text = {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr("Lyrics timing")) }, text = {
         Column(Modifier.widthIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Adjust only ${song.title}. Positive values show lyrics earlier; negative values delay them.")
-            OutlinedTextField(value, { value = it.take(6) }, Modifier.fillMaxWidth(), label = { Text("Offset in milliseconds") }, singleLine = true,
-                isError = parsed == null, supportingText = { Text("Choose -9999 to 9999 ms. 1000 ms equals one second.") })
-            TextButton({ value = "0" }) { Text("Reset to zero") }
+            Text(tr("Adjust only {0}. Positive values show lyrics earlier; negative values delay them.", song.title))
+            OutlinedTextField(value, { value = it.take(6) }, Modifier.fillMaxWidth(), label = { Text(tr("Offset in milliseconds")) }, singleLine = true,
+                isError = parsed == null, supportingText = { Text(tr("Choose -9999 to 9999 ms. 1000 ms equals one second.")) })
+            TextButton({ value = "0" }) { Text(tr("Reset to zero")) }
         }
     }, confirmButton = { TextButton({
         parsed?.let { ms -> Stores.library.update { it.copy(lyricsOffsets = if (ms == 0L) it.lyricsOffsets - song.id else it.lyricsOffsets + (song.id to ms)) } }
         onDismiss()
-    }, enabled = parsed != null) { Text("Save timing") } }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+    }, enabled = parsed != null) { Text(tr("Save timing")) } }, dismissButton = { TextButton(onDismiss) { Text(tr("Cancel")) } })
 }

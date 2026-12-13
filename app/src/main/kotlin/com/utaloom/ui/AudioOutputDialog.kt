@@ -101,14 +101,14 @@ fun AudioOutputDialog(
                 true
             } else false
         },
-        title = { Text("Audio output") },
+        title = { Text(tr("Audio output")) },
         text = {
             Column(
                 Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 outputs?.current?.let { current ->
-                    Text("Current output", style = MaterialTheme.typography.labelMedium)
+                    Text(tr("Current output"), style = MaterialTheme.typography.labelMedium)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         AudioOutputIcon(current)
                         Text(current.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -117,15 +117,15 @@ fun AudioOutputDialog(
                 }
                 if (loading) {
                     Text(
-                        if (switching) "Switching audio output..." else "Reading audio devices...",
+                        tr(if (switching) "Switching audio output..." else "Reading audio devices..."),
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
                 error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    Text(tr(it), color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 if (!loading && error == null && outputs?.devices.isNullOrEmpty()) {
-                    Text("VLC reports no selectable devices. Start playback, then refresh.")
+                    Text(tr("VLC reports no selectable devices. Start playback, then refresh."))
                 }
                 Column(
                     Modifier.fillMaxWidth().selectableGroup(),
@@ -163,18 +163,18 @@ fun AudioOutputDialog(
                     }
                 }
                 Text(
-                    "Utaloom playback only. Connect or pair devices in your system sound settings.",
+                    tr("Utaloom playback only. Connect or pair devices in your system sound settings."),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
         },
-        confirmButton = { TextButton(onDismiss, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Close") } },
+        confirmButton = { TextButton(onDismiss, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text(tr("Close")) } },
         dismissButton = {
             TextButton(
                 onClick = { scope.launch { refresh() } },
                 enabled = !loading,
                 modifier = Modifier.pointerHoverIcon(if (loading) PointerIcon.Default else PointerIcon.Hand),
-            ) { Text("Refresh") }
+            ) { Text(tr("Refresh")) }
         },
     )
 }

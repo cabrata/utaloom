@@ -34,7 +34,7 @@ internal fun SettingsGroup(title: String, withIcons: Boolean = false, content: @
         return
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.padding(start = 4.dp, top = 8.dp).semantics { heading() },
+        Text(tr(title), Modifier.padding(start = 4.dp, top = 8.dp).semantics { heading() },
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary)
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)),
@@ -63,8 +63,8 @@ private fun SettingsRowContent(title: String, description: String, icon: ImageVe
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-            if (description.isNotBlank()) Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr(title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+            if (description.isNotBlank()) Text(tr(description), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         trailing()
     }
@@ -163,14 +163,15 @@ internal fun SettingsChoice(
     var open by remember { mutableStateOf(false) }
     val label = options.firstOrNull { it.first == selected }?.second ?: selected
     val glass = isUtaloomGlass
+    val accessibleLabel = tr(title) + ": " + tr(label)
     Box {
         SettingsActionRow(title, listOf(label, description).filter(String::isNotBlank).joinToString("\n"),
-            Modifier.semantics { contentDescription = "$title: $label" }, icon = if (glass) glassIcon else null,
+            Modifier.semantics { contentDescription = accessibleLabel }, icon = if (glass) glassIcon else null,
             onClick = { open = true })
         DropdownMenu(open, { open = false }, shape = if (glass) glassShape(20.dp) else MenuDefaults.shape,
             containerColor = if (glass) MaterialTheme.colorScheme.surfaceContainer else MenuDefaults.containerColor) {
             options.forEach { (value, text) ->
-                DropdownMenuItem(text = { Text(text) }, onClick = { onChange(value); open = false },
+                DropdownMenuItem(text = { Text(tr(text)) }, onClick = { onChange(value); open = false },
                     trailingIcon = { if (value == selected) Icon(Icons.Default.Check, null,
                         tint = if (glass) MaterialTheme.colorScheme.primary else LocalContentColor.current) },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))

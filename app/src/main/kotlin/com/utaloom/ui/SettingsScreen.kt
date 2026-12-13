@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Gradient
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -132,7 +133,7 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
         val busy = browserAccount == account
         if (busy || error != null) Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(if (busy) webStatus ?: "Complete sign-in in the browser window. Your account will be checked before saving." else error.orEmpty(),
+            Text(tr(if (busy) webStatus ?: "Complete sign-in in the browser window. Your account will be checked before saving." else error.orEmpty()),
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall,
                 color = if (busy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
         }
@@ -143,7 +144,7 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
             when (category) {
                 SettingsCategory.ACCOUNTS -> {
                     if (s.offlineMode) item {
-                        Text("Offline mode is on. Go online in Downloads & storage to sign in or connect accounts.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                        Text(tr("Offline mode is on. Go online in Downloads & storage to sign in or connect accounts."), Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     item {
@@ -155,7 +156,7 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Text(s.accountName ?: "Not signed in", style = MaterialTheme.typography.titleMedium)
                                             s.accountEmail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                            Text("Local likes and playlists stay on this device. Account like sync is optional below.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(tr("Local likes and playlists stay on this device. Account like sync is optional below."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -164,9 +165,9 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                                                 jar.entries.joinToString("; ") { "${it.key}=${it.value}" }.takeIf { loginCookieError(it) == null }
                                             }
                                             if (cookie != null) signInWithCookie(cookie)
-                                        } }, enabled = browserAccount == null && !s.offlineMode) { Text("Sign in with browser") }
-                                        OutlinedButton({ youtubeError = null; login = true }, enabled = browserAccount == null && !s.offlineMode) { Text(if (s.cookie == null) "Paste cookie" else "Update login") }
-                                        if (s.cookie != null) TextButton({ confirm = "signout" }, enabled = browserAccount == null) { Text("Sign out of YouTube Music") }
+                                        } }, enabled = browserAccount == null && !s.offlineMode) { Text(tr("Sign in with browser")) }
+                                        OutlinedButton({ youtubeError = null; login = true }, enabled = browserAccount == null && !s.offlineMode) { Text(tr(if (s.cookie == null) "Paste cookie" else "Update login")) }
+                                        if (s.cookie != null) TextButton({ confirm = "signout" }, enabled = browserAccount == null) { Text(tr("Sign out of YouTube Music")) }
                                     }
                                 }
                                 BrowserFeedback("youtube", youtubeError)
@@ -179,13 +180,14 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                         SettingsGroup("Spotify") {
                             SettingsBlock {
                                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text(if (s.spotifySpDc == null) "Sign in to Spotify to show Canvas loops." else "Signed in to Spotify.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("Choose Spotify Canvas under Appearance. Songs without a loop use cover art.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    TextButton({ Nav.go(Screen.Spotify()) }) { Text(tr("Spotify Library")) }
+                                    Text(tr(if (s.spotifySpDc == null) "Sign in to Spotify to show Canvas loops." else "Signed in to Spotify."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(tr("Choose Spotify Canvas under Appearance. Songs without a loop use cover art."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     if (!isMobile && s.spotifySpDc == null) Button({ webLogin("spotify") {
                                         val spDc = WebLogin.run("Sign in to Spotify", "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F", "https://open.spotify.com/") { jar -> jar["sp_dc"]?.let { extractSpDc("sp_dc=$it") } }
                                         if (spDc != null) Stores.settings.update { it.copy(spotifySpDc = spDc) }
-                                    } }, enabled = browserAccount == null && !s.offlineMode) { Text("Sign in to Spotify") }
-                                    if (s.spotifySpDc != null) TextButton({ spotifyError = null; Stores.settings.update { it.copy(spotifySpDc = null) } }, enabled = browserAccount == null) { Text("Sign out of Spotify") }
+                                    } }, enabled = browserAccount == null && !s.offlineMode) { Text(tr("Sign in to Spotify")) }
+                                    if (s.spotifySpDc != null) TextButton({ spotifyError = null; Stores.settings.update { it.copy(spotifySpDc = null) } }, enabled = browserAccount == null) { Text(tr("Sign out of Spotify")) }
                                 }
                                 BrowserFeedback("spotify", spotifyError)
                             }
@@ -202,6 +204,9 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                             SettingsChoice("Theme", if (glass) "" else "Follow your system or choose a fixed appearance.",
                                 s.darkMode, listOf("system" to "System", "dark" to "Dark", "light" to "Light", "black" to "Black"),
                                 glassIcon = Icons.Default.Contrast) { v -> Stores.settings.update { it.copy(darkMode = v) } }
+                            SettingsChoice("Interface language", "Choose a language for menus and controls.",
+                                s.interfaceLanguage, listOf("en" to "English", "id" to "Bahasa Indonesia"),
+                                glassIcon = Icons.Default.Language) { v -> Stores.settings.update { it.copy(interfaceLanguage = v) } }
                             SettingsToggle("Dynamic color",
                                 if (glass) "Match the accent to the cover art." else "Use the current track artwork for the app accent color.",
                                 s.dynamicColor, glassIcon = Icons.Default.Colorize) { v -> Stores.settings.update { it.copy(dynamicColor = v) } }
@@ -242,14 +247,14 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                 SettingsCategory.LYRICS -> {
                     item {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
-                            Text("Lyrics text size: ${s.lyricsTextSize} sp", style = MaterialTheme.typography.titleMedium)
+                            Text(tr("Lyrics text size: ${s.lyricsTextSize} sp"), style = MaterialTheme.typography.titleMedium)
                             Slider(s.lyricsTextSize.coerceIn(16, 48).toFloat(), { v -> Stores.settings.update { it.copy(lyricsTextSize = v.toInt()) } },
                                 Modifier.semantics { contentDescription = "Lyrics text size" }, valueRange = 16f..48f, steps = 31)
                         }
                     }
                     item {
                         SectionTitle("Lyrics providers")
-                        Text("Tried from top to bottom until one has lyrics for the song.", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tr("Tried from top to bottom until one has lyrics for the song."), Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     val order = s.lyricsProviderOrder
                     order.forEachIndexed { i, p ->
@@ -299,8 +304,8 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                         SettingsToggle("Pause search history", "Do not save new searches locally.", s.pauseSearchHistory) { v -> Stores.settings.update { it.copy(pauseSearchHistory = v) } }
                         SettingsBlock {
                             FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton({ confirm = "history" }, enabled = lib.history.isNotEmpty() || lib.playCounts.isNotEmpty() || lib.listenedMsBySong.isNotEmpty() || lib.listeningByDay.isNotEmpty() || lib.listeningDays.isNotEmpty() || lib.songCatalog.isNotEmpty()) { Text("Clear listening history") }
-                                TextButton({ confirm = "search" }, enabled = lib.searchHistory.isNotEmpty()) { Text("Clear search history") }
+                                TextButton({ confirm = "history" }, enabled = lib.history.isNotEmpty() || lib.playCounts.isNotEmpty() || lib.listenedMsBySong.isNotEmpty() || lib.listeningByDay.isNotEmpty() || lib.listeningDays.isNotEmpty() || lib.songCatalog.isNotEmpty()) { Text(tr("Clear listening history")) }
+                                TextButton({ confirm = "search" }, enabled = lib.searchHistory.isNotEmpty()) { Text(tr("Clear search history")) }
                             }
                         }
                     }
@@ -311,11 +316,11 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                     item { SettingsToggle("Minimize to tray", "Keep Utaloom running when you close its window, if a system tray is available.", s.minimizeToTray) { v -> Stores.settings.update { it.copy(minimizeToTray = v) } } }
                     item {
                         FlowRow(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            OutlinedButton(com.utaloom.platform.DesktopWindows::showMini) { Text("Open mini player") }
+                            OutlinedButton(com.utaloom.platform.DesktopWindows::showMini) { Text(tr("Open mini player")) }
                             OutlinedButton({
                                 Stores.settings.update { it.copy(dynamicIslandEnabled = true) }
                                 com.utaloom.platform.DesktopWindows.showIsland()
-                            }) { Text("Show Dynamic Island") }
+                            }) { Text(tr("Show Dynamic Island")) }
                         }
                     }
                     item { SettingsToggle("Mini player always on top", "Keep the small player above other windows. Closing it keeps your music playing.", s.miniPlayerAlwaysOnTop) { v -> Stores.settings.update { it.copy(miniPlayerAlwaysOnTop = v) } } }
@@ -339,7 +344,7 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
     confirm?.let { action ->
         val title = when (action) { "signout" -> "Sign out?"; "search" -> "Clear search history?"; else -> "Clear listening history?" }
         val message = when (action) { "signout" -> "Sign out of the active session. Explicitly saved accounts remain available for switching. Remove them from Saved YouTube Music accounts to delete their credentials. Local playlists, likes and downloads are kept."; "search" -> "Remove all locally saved searches?"; else -> "Remove local listening history and play counts? Liked songs and playlists are kept." }
-        AlertDialog(onDismissRequest = { confirm = null }, title = { Text(title) }, text = { VScrollBox { Text(message) } },
+        AlertDialog(onDismissRequest = { confirm = null }, title = { Text(tr(title)) }, text = { VScrollBox { Text(tr(message)) } },
             confirmButton = { TextButton({
                 when (action) {
                     "signout" -> {
@@ -350,8 +355,8 @@ fun SettingsScreen(isMobile: Boolean = System.getProperty("java.vm.name") == "Da
                     else -> com.utaloom.data.Library.clearListeningHistory()
                 }
                 confirm = null
-            }) { Text("Confirm", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } })
+            }) { Text(tr("Confirm"), color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton({ confirm = null }) { Text(tr("Cancel")) } })
     }
 }
 
@@ -361,8 +366,8 @@ private fun ContentLocaleFields(language: String, country: String) {
     var region by remember(country) { mutableStateOf(country) }
     val valid = lang.trim().matches(Regex("[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*")) && region.trim().uppercase(Locale.ROOT) in Locale.getISOCountries().toSet()
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Content locale", style = MaterialTheme.typography.titleMedium)
-        Text("YouTube content language and country, not the app interface language.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(tr("Content locale"), style = MaterialTheme.typography.titleMedium)
+        Text(tr("YouTube content language and country, not the app interface language."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         @Composable
         fun ApplyLocale() {
             OutlinedButton({
@@ -370,20 +375,20 @@ private fun ContentLocaleFields(language: String, country: String) {
                 val gl = region.trim().uppercase(Locale.ROOT)
                 YouTube.locale = YouTubeLocale(gl = gl, hl = hl)
                 Stores.settings.update { it.copy(contentLanguage = hl, contentCountry = gl) }
-            }, enabled = valid && (lang.trim() != language || region.trim().uppercase(Locale.ROOT) != country)) { Text("Apply") }
+            }, enabled = valid && (lang.trim() != language || region.trim().uppercase(Locale.ROOT) != country)) { Text(tr("Apply")) }
         }
         BoxWithConstraints {
             if (maxWidth < 500.dp * LocalDensity.current.fontScale) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(lang, { lang = it.take(35) }, Modifier.fillMaxWidth(), label = { Text("Language (en, id, pt-BR)") }, singleLine = true)
-                OutlinedTextField(region, { region = it.take(2) }, Modifier.fillMaxWidth(), label = { Text("Country (US, ID)") }, singleLine = true)
+                OutlinedTextField(lang, { lang = it.take(35) }, Modifier.fillMaxWidth(), label = { Text(tr("Language (en, id, pt-BR)")) }, singleLine = true)
+                OutlinedTextField(region, { region = it.take(2) }, Modifier.fillMaxWidth(), label = { Text(tr("Country (US, ID)")) }, singleLine = true)
                 ApplyLocale()
             } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(lang, { lang = it.take(35) }, Modifier.weight(1f), label = { Text("Language (en, id, pt-BR)") }, singleLine = true)
-                OutlinedTextField(region, { region = it.take(2) }, Modifier.width(150.dp), label = { Text("Country (US, ID)") }, singleLine = true)
+                OutlinedTextField(lang, { lang = it.take(35) }, Modifier.weight(1f), label = { Text(tr("Language (en, id, pt-BR)")) }, singleLine = true)
+                OutlinedTextField(region, { region = it.take(2) }, Modifier.width(150.dp), label = { Text(tr("Country (US, ID)")) }, singleLine = true)
                 ApplyLocale()
             }
         }
-        if (!valid) Text("Use a language tag and a two-letter ISO country code.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        if (!valid) Text(tr("Use a language tag and a two-letter ISO country code."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     }
 }
 
@@ -392,21 +397,21 @@ private fun TogetherServerField(url: String) {
     var value by remember(url) { mutableStateOf(url) }
     val error = serverUrlError(value.trim())
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Server URL", style = MaterialTheme.typography.titleMedium)
+        Text(tr("Server URL"), style = MaterialTheme.typography.titleMedium)
         @Composable
         fun ApplyServer() {
-            OutlinedButton({ Stores.settings.update { it.copy(ltServerUrl = value.trim()) } }, enabled = error == null && value.trim() != url) { Text("Apply") }
+            OutlinedButton({ Stores.settings.update { it.copy(ltServerUrl = value.trim()) } }, enabled = error == null && value.trim() != url) { Text(tr("Apply")) }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (maxWidth < 500.dp * LocalDensity.current.fontScale) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(), label = { Text("WebSocket URL") }, singleLine = true, isError = error != null)
+                OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(), label = { Text(tr("WebSocket URL")) }, singleLine = true, isError = error != null)
                 ApplyServer()
             } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value, { value = it }, Modifier.weight(1f), label = { Text("WebSocket URL") }, singleLine = true, isError = error != null)
+                OutlinedTextField(value, { value = it }, Modifier.weight(1f), label = { Text(tr("WebSocket URL")) }, singleLine = true, isError = error != null)
                 ApplyServer()
             }
         }
-        Text(error ?: if (value.trim().startsWith("ws://")) "Unencrypted connection. Prefer wss:// outside a trusted local network." else "Used when connecting to a room. Changing it does not disconnect an active room.",
+        Text(tr(error ?: if (value.trim().startsWith("ws://")) "Unencrypted connection. Prefer wss:// outside a trusted local network." else "Used when connecting to a room. Changing it does not disconnect an active room."),
             style = MaterialTheme.typography.bodySmall, color = if (error == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
     }
 }
@@ -418,17 +423,17 @@ private fun CookieLoginDialog(onDismiss: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val validation = loginCookieError(cookie)
     val scope = rememberCoroutineScope()
-    AlertDialog(onDismissRequest = { if (!busy) { cookie = ""; onDismiss() } }, title = { Text("Sign in with a cookie") }, text = {
+    AlertDialog(onDismissRequest = { if (!busy) { cookie = ""; onDismiss() } }, title = { Text(tr("Sign in with a cookie")) }, text = {
         VScrollBox(Modifier.widthIn(max = 540.dp).fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("In your browser, sign in to music.youtube.com, open Developer Tools → Network, and copy the Cookie header from a request to that site. Paste only the header value, not 'Cookie:'.")
-                Text("Cookies grant access to your account. Never share them. Utaloom keeps the validated cookie in its local settings file with restricted access; it is not encrypted.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("In your browser, sign in to music.youtube.com, open Developer Tools → Network, and copy the Cookie header from a request to that site. Paste only the header value, not 'Cookie:'."))
+                Text(tr("Cookies grant access to your account. Never share them. Utaloom keeps the validated cookie in its local settings file with restricted access; it is not encrypted."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(cookie, { cookie = it; error = null }, Modifier.fillMaxWidth(), enabled = !busy,
-                    label = { Text("Cookie header value") }, visualTransformation = PasswordVisualTransformation(), minLines = 2, maxLines = 4,
+                    label = { Text(tr("Cookie header value")) }, visualTransformation = PasswordVisualTransformation(), minLines = 2, maxLines = 4,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), isError = cookie.isNotEmpty() && validation != null,
-                    supportingText = { Text(if (busy) "Checking your account…" else validation ?: "${cookie.toByteArray(Charsets.UTF_8).size}/16384 bytes") })
+                    supportingText = { Text(tr(if (busy) "Checking your account…" else validation ?: "${cookie.toByteArray(Charsets.UTF_8).size}/16384 bytes")) })
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                error?.let { Text(tr(it), color = MaterialTheme.colorScheme.error) }
             }
         }
     }, confirmButton = { TextButton({
@@ -441,8 +446,8 @@ private fun CookieLoginDialog(onDismiss: () -> Unit) {
             catch (_: Exception) { error = "Could not verify this account. The previous login was kept. Paste a fresh cookie and try again." }
             finally { busy = false }
         }
-    }, enabled = !busy && validation == null) { Text(if (busy) "Signing in…" else "Sign in") } },
-        dismissButton = { TextButton({ cookie = ""; onDismiss() }, enabled = !busy) { Text("Cancel") } })
+    }, enabled = !busy && validation == null) { Text(tr(if (busy) "Signing in…" else "Sign in")) } },
+        dismissButton = { TextButton({ cookie = ""; onDismiss() }, enabled = !busy) { Text(tr("Cancel")) } })
 }
 
 /** Current version plus a manual "check for updates" against GitHub releases. */
@@ -461,14 +466,14 @@ private fun UpdateRow(offline: Boolean) {
     fun Details(modifier: Modifier) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Utaloom ${com.utaloom.platform.Updates.current}", style = MaterialTheme.typography.titleMedium)
-            Text(if (offline) "Offline mode is on. Go online in Downloads & storage to check or download updates." else status ?: "Updates come from GitHub releases.",
+            Text(tr(if (offline) "Offline mode is on. Go online in Downloads & storage to check or download updates." else status ?: "Updates come from GitHub releases."),
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall,
                 color = if (failed && !offline) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     @Composable
     fun Actions() {
-        release?.let { r -> Button({ com.utaloom.platform.Updates.open(r.html_url) }, enabled = !offline) { Text("Download ${r.tag_name}") } }
+        release?.let { r -> Button({ com.utaloom.platform.Updates.open(r.html_url) }, enabled = !offline) { Text(tr("Download {0}", r.tag_name)) } }
         OutlinedButton({
             busy = true
             failed = false
@@ -485,7 +490,7 @@ private fun UpdateRow(offline: Boolean) {
                 catch (_: Exception) { failed = true; status = "Couldn't check for updates. Check your connection and try again." }
                 finally { busy = false }
             }
-        }, enabled = !busy && !offline) { Text(if (busy) "Checking…" else "Check for updates") }
+        }, enabled = !busy && !offline) { Text(tr(if (busy) "Checking…" else "Check for updates")) }
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
         if (maxWidth < 560.dp * LocalDensity.current.fontScale) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

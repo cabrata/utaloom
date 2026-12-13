@@ -234,23 +234,23 @@ private fun Transport(s: PlayerState, guest: Boolean, big: Boolean, compact: Boo
             val interaction = rememberControlInteraction()
             IconButton(Player::toggleShuffle, Modifier.desktopControl(interaction, enabled = !guest),
                 interactionSource = interaction, enabled = !guest) {
-                Icon(Icons.Default.Shuffle, "Shuffle", tint = if (s.shuffle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Default.Shuffle, tr("Shuffle"), tint = if (s.shuffle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         val previousInteraction = rememberControlInteraction()
         IconButton(Player::previous, Modifier.desktopControl(previousInteraction, enabled = !guest && s.current != null),
-            interactionSource = previousInteraction, enabled = !guest && s.current != null) { Icon(Icons.Default.SkipPrevious, "Previous") }
+            interactionSource = previousInteraction, enabled = !guest && s.current != null) { Icon(Icons.Default.SkipPrevious, tr("Previous")) }
         FilledIconButton(Player::playPause, Modifier.size(size).desktopControl(playInteraction, CircleShape,
             enabled = !guest && s.current != null), enabled = !guest && s.current != null, interactionSource = playInteraction) {
             when {
                 s.isBuffering -> CircularProgressIndicator(Modifier.size(size / 2), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                s.isPlaying -> Icon(Icons.Default.Pause, "Pause", Modifier.size(size / 2))
-                else -> Icon(Icons.Default.PlayArrow, "Play", Modifier.size(size / 2))
+                s.isPlaying -> Icon(Icons.Default.Pause, tr("Pause"), Modifier.size(size / 2))
+                else -> Icon(Icons.Default.PlayArrow, tr("Play"), Modifier.size(size / 2))
             }
         }
         val nextInteraction = rememberControlInteraction()
         IconButton({ Player.next() }, Modifier.desktopControl(nextInteraction, enabled = !guest && s.hasNext),
-            interactionSource = nextInteraction, enabled = !guest && s.hasNext) { Icon(Icons.Default.SkipNext, "Next") }
+            interactionSource = nextInteraction, enabled = !guest && s.hasNext) { Icon(Icons.Default.SkipNext, tr("Next")) }
         if (modes) {
             val interaction = rememberControlInteraction()
             IconButton(Player::cycleRepeat, Modifier.desktopControl(interaction, enabled = !guest),
@@ -275,7 +275,7 @@ internal fun LikeButton(song: Song, tint: Color? = null) {
     }
     val interaction = rememberControlInteraction()
     IconButton({ Library.toggleLike(song) }, Modifier.size(48.dp).desktopControl(interaction), interactionSource = interaction) {
-        Icon(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (liked) "Unlike" else "Like",
+        Icon(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, tr(if (liked) "Unlike" else "Like"),
             tint = tint ?: if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -294,8 +294,8 @@ internal fun DownloadButton(song: Song) {
                 Icon(Icons.Default.Close, null, Modifier.size(16.dp))
             }
         }
-        done -> IconButton({ Downloads.delete(song.id) }) { Icon(Icons.Default.DownloadDone, "Remove download", tint = MaterialTheme.colorScheme.primary) }
-        else -> IconButton({ Downloads.download(listOf(song)) }, enabled = !settings.offlineMode) { Icon(Icons.Default.Download, if (settings.offlineMode) "Go online to download" else "Download") }
+        done -> IconButton({ Downloads.delete(song.id) }) { Icon(Icons.Default.DownloadDone, tr("Remove download"), tint = MaterialTheme.colorScheme.primary) }
+        else -> IconButton({ Downloads.download(listOf(song)) }, enabled = !settings.offlineMode) { Icon(Icons.Default.Download, tr(if (settings.offlineMode) "Go online to download" else "Download")) }
     }
 }
 
@@ -351,7 +351,7 @@ private fun VolumeControl(s: PlayerState, showSlider: Boolean = true) {
         }
         val muteInteraction = rememberControlInteraction()
         IconButton(Player::toggleMute, Modifier.desktopControl(muteInteraction), interactionSource = muteInteraction) {
-            Icon(if (s.muted || s.volume == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, if (s.muted) "Unmute" else "Mute")
+            Icon(if (s.muted || s.volume == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, tr(if (s.muted) "Unmute" else "Mute"))
         }
         if (showSlider) Slider(
             value = if (s.muted) 0f else s.volume / 100f,
@@ -380,22 +380,22 @@ internal fun SleepTimerButton(s: PlayerState, guest: Boolean, showRemaining: Boo
             val interaction = rememberControlInteraction()
             IconButton({ open = true }, enabled = !guest || active,
                 modifier = Modifier.size(48.dp).desktopControl(interaction, enabled = !guest || active), interactionSource = interaction) {
-                Icon(Icons.Default.Bedtime, "Sleep timer", tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Default.Bedtime, tr("Sleep timer"), tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (showRemaining) {
-            if (s.sleepTimerWaitingForTrackEnd) Text("After this song", style = MaterialTheme.typography.labelSmall)
+            if (s.sleepTimerWaitingForTrackEnd) Text(tr("After this song"), style = MaterialTheme.typography.labelSmall)
             else remaining?.let { Text(formatTime(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
         }
     }
     if (open) AlertDialog(
         onDismissRequest = { open = false },
-        title = { Text("Sleep timer") },
+        title = { Text(tr("Sleep timer")) },
         text = {
             VScrollBox(Modifier.heightIn(max = 400.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (s.sleepTimerWaitingForTrackEnd) Text("Playback stops after this song.")
-                    else remaining?.let { Text("Time remaining: ${formatTime(it)}") }
+                    if (s.sleepTimerWaitingForTrackEnd) Text(tr("Playback stops after this song."))
+                    else remaining?.let { Text(tr("Time remaining: ${formatTime(it)}")) }
                     if (!guest) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf(5, 10, 15, 30, 45, 60, 90).forEach { minutes ->
@@ -403,13 +403,13 @@ internal fun SleepTimerButton(s: PlayerState, guest: Boolean, showRemaining: Boo
                             }
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Finish current song", Modifier.weight(1f))
+                            Text(tr("Finish current song"), Modifier.weight(1f))
                             androidx.compose.material3.Switch(settings.sleepTimerStopAfterCurrentSong,
                                 { checked -> Stores.settings.update { it.copy(sleepTimerStopAfterCurrentSong = checked) } },
                                 Modifier.semantics { contentDescription = "Finish current song" })
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Fade out during last 5 seconds", Modifier.weight(1f))
+                            Text(tr("Fade out during last 5 seconds"), Modifier.weight(1f))
                             androidx.compose.material3.Switch(settings.sleepTimerFadeOut,
                                 { checked -> Stores.settings.update { it.copy(sleepTimerFadeOut = checked) } },
                                 Modifier.semantics { contentDescription = "Fade out during last 5 seconds" })
@@ -418,15 +418,15 @@ internal fun SleepTimerButton(s: PlayerState, guest: Boolean, showRemaining: Boo
                 }
             }
         },
-        confirmButton = { TextButton({ open = false }) { Text("Close") } },
-        dismissButton = { if (active) TextButton({ Player.setSleepTimer(null); open = false }) { Text("Cancel timer") } },
+        confirmButton = { TextButton({ open = false }) { Text(tr("Close")) } },
+        dismissButton = { if (active) TextButton({ Player.setSleepTimer(null); open = false }) { Text(tr("Cancel timer")) } },
     )
 }
 
 @Composable
 internal fun GuestBadge() = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
     Icon(Icons.Default.Groups, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
-    Text("Host controls playback", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+    Text(tr("Host controls playback"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
 }
 
 /** One low floating dock. Transport stays left and the scrubber gets the remaining width. */
@@ -459,7 +459,7 @@ private fun GlassPlaybackDock(
                     ) {
                         Thumb(song?.thumbnail, 40.dp, RoundedCornerShape(8.dp))
                         Column(Modifier.weight(1f, fill = false)) {
-                            Text(song?.title ?: "Nothing playing", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            Text(tr(song?.title ?: "Nothing playing"), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.titleMedium)
                             if (guest) GuestBadge()
                             else if (!song?.artistText.isNullOrBlank()) Text(song.artistText, maxLines = 1,
@@ -506,8 +506,8 @@ fun PlayerBar(
         Column(Modifier.fillMaxWidth()) {
             s.error?.let { err ->
                 Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(err, Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall, maxLines = 2)
-                    TextButton(Player::clearError) { Text("Dismiss") }
+                    Text(tr(err), Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                    TextButton(Player::clearError) { Text(tr("Dismiss")) }
                 }
             }
             if (glass) {
@@ -533,7 +533,7 @@ fun PlayerBar(
                     ) {
                         Thumb(song?.thumbnail, coverSize)
                         Column(Modifier.weight(1f)) {
-                            Text(song?.title ?: "Nothing playing", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            Text(tr(song?.title ?: "Nothing playing"), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = if (large) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
                             Text(song?.artistText.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = if (inline) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
@@ -556,17 +556,17 @@ fun PlayerBar(
                         if (width >= 650.dp) {
                             val interaction = rememberControlInteraction()
                             IconButton(onOpenLyrics, Modifier.desktopControl(interaction, enabled = song != null),
-                                enabled = song != null, interactionSource = interaction) { Icon(Icons.Default.Lyrics, "Lyrics") }
+                                enabled = song != null, interactionSource = interaction) { Icon(Icons.Default.Lyrics, tr("Lyrics")) }
                         }
                         val queueInteraction = rememberControlInteraction()
                         IconButton(onOpenQueue, Modifier.desktopControl(queueInteraction), interactionSource = queueInteraction) {
-                            Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue")
+                            Icon(Icons.AutoMirrored.Filled.QueueMusic, tr("Queue"))
                         }
                         if (width >= 1060.dp) VolumeControl(s, showSlider = width >= 1280.dp)
                         if (width >= 1180.dp) {
                             val interaction = rememberControlInteraction()
                             IconButton(onOpenMini, Modifier.desktopControl(interaction), interactionSource = interaction) {
-                                Icon(Icons.Default.PictureInPictureAlt, "Mini player")
+                                Icon(Icons.Default.PictureInPictureAlt, tr("Mini player"))
                             }
                         }
                         FullscreenButton(false, onFullscreen)
@@ -600,7 +600,7 @@ internal fun FullscreenButton(fullscreen: Boolean, onClick: () -> Unit) {
     val interaction = rememberControlInteraction()
     IconButton(onClick, Modifier.size(48.dp).desktopControl(interaction, CircleShape), interactionSource = interaction) {
         Icon(if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-            if (fullscreen) "Exit full screen (Esc)" else "Full screen (F11)")
+            tr(if (fullscreen) "Exit full screen (Esc)" else "Full screen (F11)"))
     }
 }
 
@@ -614,9 +614,9 @@ private fun MobileFullPlayer(onClose: () -> Unit, initialPage: PlayerPage, fulls
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClose) { Icon(Icons.Default.ExpandMore, "Close player") }
+                IconButton(onClose) { Icon(Icons.Default.ExpandMore, tr("Close player")) }
                 Column(Modifier.weight(1f)) {
-                    Text("Now playing", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr("Now playing"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(s.queueTitle ?: "Your queue", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (settings.spotifySpDc != null) CanvasToggle(settings.spotifyCanvasEnabled)
@@ -626,7 +626,7 @@ private fun MobileFullPlayer(onClose: () -> Unit, initialPage: PlayerPage, fulls
             PrimaryTabRow(selectedTabIndex = page.ordinal) {
                 PlayerPage.entries.forEach { item ->
                     Tab(selected = page == item, onClick = { page = item }, text = {
-                        Text(when (item) { PlayerPage.NOW_PLAYING -> "Playing"; PlayerPage.LYRICS -> "Lyrics"; PlayerPage.QUEUE -> "Up next" })
+                        Text(tr(when (item) { PlayerPage.NOW_PLAYING -> "Playing"; PlayerPage.LYRICS -> "Lyrics"; PlayerPage.QUEUE -> "Up next" }))
                     })
                 }
             }
@@ -696,7 +696,7 @@ fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(s.queueTitle ?: "Queue", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (s.queue.size == 1) "1 song" else "${s.queue.size} songs",
+                    Text(tr(if (s.queue.size == 1) "1 song" else "${s.queue.size} songs"),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -707,9 +707,9 @@ fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
             }
         } else Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(s.queueTitle ?: "Queue", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${s.queue.size} songs", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (s.queue.isNotEmpty()) TextButton({ saveQueue = s.queue.toList() }) { Text("Save") }
-            if (!guest && s.queue.size > 1) TextButton(Player::clearQueue) { Text("Clear") }
+            Text(tr("${s.queue.size} songs"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (s.queue.isNotEmpty()) TextButton({ saveQueue = s.queue.toList() }) { Text(tr("Save")) }
+            if (!guest && s.queue.size > 1) TextButton(Player::clearQueue) { Text(tr("Clear")) }
         }
         if (s.queue.isEmpty()) return@Column EmptyBox("Queue is empty", Icons.AutoMirrored.Filled.QueueMusic)
         VScrollColumn(state = list) {
@@ -725,9 +725,9 @@ fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                     }),
                     trailing = if (guest || compact) null else ({
                         Row {
-                            IconButton({ Player.moveInQueue(i, i - 1) }, enabled = i > 0) { Icon(Icons.Default.ArrowUpward, "Move up", Modifier.size(18.dp)) }
-                            IconButton({ Player.moveInQueue(i, i + 1) }, enabled = i < s.queue.lastIndex) { Icon(Icons.Default.ArrowDownward, "Move down", Modifier.size(18.dp)) }
-                            IconButton({ Player.removeFromQueue(i) }) { Icon(Icons.Default.Close, "Remove from queue", Modifier.size(18.dp)) }
+                            IconButton({ Player.moveInQueue(i, i - 1) }, enabled = i > 0) { Icon(Icons.Default.ArrowUpward, tr("Move up"), Modifier.size(18.dp)) }
+                            IconButton({ Player.moveInQueue(i, i + 1) }, enabled = i < s.queue.lastIndex) { Icon(Icons.Default.ArrowDownward, tr("Move down"), Modifier.size(18.dp)) }
+                            IconButton({ Player.removeFromQueue(i) }) { Icon(Icons.Default.Close, tr("Remove from queue"), Modifier.size(18.dp)) }
                         }
                     }),
                 )
@@ -741,7 +741,7 @@ private fun QueueAction(label: String, onClick: () -> Unit) {
     val interaction = rememberControlInteraction()
     TextButton(onClick, Modifier.height(44.dp).desktopControl(interaction, GlassCapsuleShape),
         interactionSource = interaction, shape = GlassCapsuleShape, contentPadding = PaddingValues(horizontal = 10.dp)) {
-        Text(label, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
+        Text(tr(label), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -749,10 +749,10 @@ private fun QueueAction(label: String, onClick: () -> Unit) {
 private fun SaveQueueDialog(songs: List<Song>, initialName: String, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf(initialName.take(200)) }
     val error = playlistNameError(name)
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Save queue as playlist") }, text = {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr("Save queue as playlist")) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Save ${songs.distinctBy { it.id }.size} songs in their displayed order. Playback stays unchanged.")
-            androidx.compose.material3.OutlinedTextField(name, { name = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("Playlist name") }, singleLine = true,
+            Text(tr("Save {0} songs in their displayed order. Playback stays unchanged.", songs.distinctBy { it.id }.size))
+            androidx.compose.material3.OutlinedTextField(name, { name = it.take(200) }, Modifier.fillMaxWidth(), label = { Text(tr("Playlist name")) }, singleLine = true,
                 shape = if (isUtaloomGlass) GlassButtonShape else androidx.compose.material3.OutlinedTextFieldDefaults.shape,
                 isError = name.isNotEmpty() && error != null, supportingText = { Text(error ?: "${name.trim().length}/200") })
         }
@@ -760,7 +760,7 @@ private fun SaveQueueDialog(songs: List<Song>, initialName: String, onDismiss: (
         val id = Library.createPlaylist(name.trim(), songs.distinctBy { it.id })
         onDismiss()
         Nav.go(Screen.LocalPlaylist(id))
-    }, enabled = error == null) { Text("Save playlist") } }, dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+    }, enabled = error == null) { Text(tr("Save playlist")) } }, dismissButton = { TextButton(onDismiss) { Text(tr("Cancel")) } })
 }
 
 /** Synced lyrics: auto-scrolls to the active line, click a line to seek (host / solo only). */
@@ -799,7 +799,7 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                 TextButton({ LyricsRepository.invalidate(song.id); reload++ },
                     if (glass) Modifier.heightIn(min = 44.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), GlassCapsuleShape)
                         .desktopControl(retry, GlassCapsuleShape) else Modifier, interactionSource = retry) {
-                    Text("Retry", color = if (glass) MaterialTheme.colorScheme.onSurface else LocalContentColor.current)
+                    Text(tr("Retry"), color = if (glass) MaterialTheme.colorScheme.onSurface else LocalContentColor.current)
                 }
             }
         }
@@ -846,16 +846,16 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
     if (showTranslateConfirm) {
         AlertDialog(
             onDismissRequest = { showTranslateConfirm = false },
-            title = { Text("Translate lyrics") },
+            title = { Text(tr("Translate lyrics")) },
             text = {
                 Text(
-                    if (provider == TranslationProvider.GOOGLE) {
+                    tr(if (provider == TranslationProvider.GOOGLE) {
                         "Send lyrics to Google Translate to translate into ${settings.lyricsTargetLanguage}? " +
                             "This is free and needs no API key, but the lyrics are sent to translate.googleapis.com."
                     } else {
                         "Send lyrics to DeepL to translate into ${settings.lyricsTargetLanguage}? " +
                             "This will use your personal API key and translation quota."
-                    },
+                    }),
                 )
             },
             confirmButton = {
@@ -871,12 +871,12 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                         provider = provider.id,
                     )
                 }) {
-                    Text("Translate")
+                    Text(tr("Translate"))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showTranslateConfirm = false }) {
-                    Text("Cancel")
+                    Text(tr("Cancel"))
                 }
             },
         )
@@ -896,12 +896,12 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(Icons.Default.Close, null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(16.dp))
-                    Text(activeError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f))
+                    Text(tr(activeError), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f))
                     TextButton(onClick = {
                         localError = null
                         if (translationError != null) LyricsTranslation.clear()
                     }) {
-                        Text("Dismiss", color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.labelSmall)
+                        Text(tr("Dismiss"), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -980,19 +980,19 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("Source: ${ly.provider}", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(tr("Source: ${ly.provider}"), Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                TextButton({ shareDialog = true }) { Text("Share", style = MaterialTheme.typography.labelSmall) }
-                if (ly.synced) TextButton({ offsetDialog = true }) { Text("Timing", style = MaterialTheme.typography.labelSmall) }
+                TextButton({ shareDialog = true }) { Text(tr("Share"), style = MaterialTheme.typography.labelSmall) }
+                if (ly.synced) TextButton({ offsetDialog = true }) { Text(tr("Timing"), style = MaterialTheme.typography.labelSmall) }
                 if (isTranslating) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text("Translating...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(tr("Translating..."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     TextButton(onClick = { LyricsTranslation.cancel() }) {
-                        Text("Cancel", style = MaterialTheme.typography.labelSmall)
+                        Text(tr("Cancel"), style = MaterialTheme.typography.labelSmall)
                     }
                 } else if (translatedLines != null) {
                     TextButton(onClick = { LyricsTranslation.clear() }) {
-                        Text("Clear translation", style = MaterialTheme.typography.labelSmall)
+                        Text(tr("Clear translation"), style = MaterialTheme.typography.labelSmall)
                     }
                 } else {
                     TextButton(enabled = !settings.offlineMode, onClick = {
@@ -1002,7 +1002,7 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                             showTranslateConfirm = true
                         }
                     }) {
-                        Text("Translate (${settings.lyricsTargetLanguage})", style = MaterialTheme.typography.labelSmall)
+                        Text(tr("Translate (${settings.lyricsTargetLanguage})"), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -1140,7 +1140,7 @@ private fun KaraokeWord(sylls: List<LyricWord>, pos: Long, style: TextStyle, col
         }
     }
     Text(
-        text,
+        tr(text),
         style = style.copy(brush = brush, shadow = if (glow > 0f) Shadow(color.copy(alpha = 0.7f * glow), blurRadius = 28f * glow) else null),
         modifier = Modifier.graphicsLayer {
             translationY = -3.dp.toPx() * (1 - (1 - rise) * (1 - rise) * (1 - rise))

@@ -3,7 +3,13 @@ package com.utaloom.playback
 import com.utaloom.data.Library
 import com.utaloom.data.PersistedQueue
 import com.utaloom.data.Song
+import com.utaloom.data.SpotifyLibrary
+import com.utaloom.data.SpotifyRow
 import com.utaloom.data.Stores
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import com.utaloom.data.toSong
 import com.utaloom.innertube.YouTube
 import com.utaloom.innertube.models.WatchEndpoint
@@ -119,10 +125,12 @@ object Player {
     private var loadJob: Job? = null
     private var retryJob: Job? = null
     private var radioJob: Job? = null
+    private var spotifyJob: Job? = null
+    private var queueRevision = 0L
     private var persistJob: Job? = null
     private val generation = AtomicLong()
     @Volatile private var loadedGeneration = -1L
-    private var events: AudioEngine.Listener? = null
+    @Volatile private var events: AudioEngine.Listener? = null
     private var sleepJob: Job? = null
     private var sleepDeadlineNanos: Long? = null
     private var originalOrder: List<Song>? = null
@@ -140,7 +148,12 @@ object Player {
     private var radioOffered = emptyList<Song>()
     private var radioSkipped = emptySet<String>()
     private var radioFirstBatch = true
-    private data class ResolvedMedia(val url: String, val headers: Map<String, String>, val addon: MusicAddons.Stream? = null, val client: String? = null, val quality: AudioQualityInfo? = null)
+    private data class ResolvedMedia(val url: String, val headers: Map<String, String>, val addon: MusicAddons.Stream? = null, val client: String? = null, val quality: AudioQualityInfo? = null,
+        val input: StreamInput? = null,
+    ) {
+        fun loadOn(engine: AudioEngine, paused: Boolean) = input?.let { engine.loadStream(it, paused) }
+            ?: engine.load(url, headers, paused)
+    }
     private data class PreparedTrack(val song: Song, val index: Int, val engine: AudioEngine, val gen: Long, val media: ResolvedMedia, val preferences: PlaybackQuality) {
         @Volatile var ready = false
         @Volatile var failed = false
@@ -209,6 +222,7 @@ object Player {
     }
 
     private fun cancelLoading() {
+        endSpotifyQueue()
         generation.incrementAndGet()
         loadJob?.cancel(); retryJob?.cancel(); radioJob?.cancel()
         loadedGeneration = -1
@@ -219,8 +233,48 @@ object Player {
 
     // region queue
 
+    private fun endSpotifyQueue() {
+        queueRevision++
+        spotifyJob?.cancel()
+        spotifyJob = null
+    }
+
+    /** Match just a few upcoming songs. A replaced queue must never receive late search results. */
+    internal suspend fun playSpotify(title: String, tracks: List<SpotifyRow>): Boolean {
+        val revision = synchronized(this) { queueRevision }
+        suspend fun match(batch: List<SpotifyRow>) = coroutineScope {
+            batch.map { async { SpotifyLibrary.match(it) } }.awaitAll().filterNotNull()
+        }
+        val pages = tracks.asSequence().chunked(6).iterator()
+        while (pages.hasNext() && SpotifyLibrary.connected.value && !Stores.settings.value.offlineMode) {
+            val songs = match(pages.next())
+            currentCoroutineContext().ensureActive()
+            if (songs.isEmpty()) continue
+            synchronized(this) {
+                if (remoteControlled || revision != queueRevision || !SpotifyLibrary.connected.value || Stores.settings.value.offlineMode) return false
+                playQueue(songs, title = title)
+                val active = queueRevision
+                spotifyJob = scope.launch {
+                    while (pages.hasNext()) {
+                        state.first { it.queue.lastIndex - it.index <= 4 }
+                        if (!SpotifyLibrary.connected.value || Stores.settings.value.offlineMode) break
+                        val next = match(pages.next())
+                        currentCoroutineContext().ensureActive()
+                        synchronized(Player) {
+                            if (queueRevision != active || remoteControlled || !SpotifyLibrary.connected.value) return@launch
+                            if (next.isNotEmpty()) addToQueue(next)
+                        }
+                    }
+                }
+            }
+            return true
+        }
+        return false
+    }
+
     @Synchronized fun playQueue(songs: List<Song>, startIndex: Int = 0, title: String? = null, radio: WatchEndpoint? = null, fromRemote: Boolean = false, play: Boolean = true, startAt: Long = 0, shuffle: Boolean = false) {
         if (songs.isEmpty() || remoteControlled && !fromRemote) return
+        endSpotifyQueue()
         val keepShuffle = !fromRemote && Stores.settings.value.persistentShuffleAcrossQueues && _state.value.shuffle
         cancelSmartShuffle()
         smartShuffleIds = emptySet()
@@ -332,12 +386,14 @@ object Player {
 
     @Synchronized fun clearQueue() {
         if (remoteControlled) return
+        endSpotifyQueue()
         cancelSmartShuffle()
         mutateQueue { q, i -> listOfNotNull(q.getOrNull(i)) to 0 }
     }
 
     /** Replace queue keeping the current song (used for Listen Together guest syncing). */
     @Synchronized fun setQueueFromRemote(songs: List<Song>, currentId: String?) {
+        endSpotifyQueue()
         cancelSmartShuffle()
         smartShuffleIds = emptySet()
         originalOrder = null
@@ -774,15 +830,23 @@ object Player {
             startAt = state.positionMs, countHistory = false)
     }
 
-    private suspend fun resolveMedia(song: Song, preferences: PlaybackQuality = PlaybackQuality(Stores.settings.value)): ResolvedMedia {
+    private suspend fun resolveMedia(song: Song, preferences: PlaybackQuality = PlaybackQuality(Stores.settings.value), retry: Boolean = false): ResolvedMedia {
         val local = Downloads.downloadedFile(song.id)
         if (local != null) {
             val header = if (local.extension == "flac") readFlacStreamInfo(local) else null
             return ResolvedMedia(local.absolutePath, emptyMap(), quality = audioQualityOf(source = "Downloaded file", reported = header ?: PlayedAudio()))
         }
+        val settings = Stores.settings.value
+        val owner = cacheOwner(settings)
+        val quality = preferences.quality.youtube.name
+        if (!retry && settings.streamCacheMb > 0) {
+            val hit = withContext(Dispatchers.IO) { streamCache.lookup(song.id, owner, quality, settings.offlineMode) }
+            if (hit != null) return ResolvedMedia(hit.first.absolutePath, emptyMap(),
+                quality = audioQualityOf(source = "YouTube Music", loudnessDb = hit.second.loudnessDb, reported = PlayedAudio()))
+        }
         check(!Stores.settings.value.offlineMode) { "This song is not downloaded. Turn off offline mode to stream it." }
         // Add-on lookup must never delay a playable YouTube stream or the next-track prebuffer.
-        val stream = try { StreamResolver.resolve(song.id, preferences.quality.youtube, allowBoundedRange = false) }
+        val stream = try { StreamResolver.resolve(song.id, preferences.quality.youtube, allowBoundedRange = !retry) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             if (remoteControlled || hooks != null) throw e
@@ -794,13 +858,17 @@ object Player {
         }
         currentCoroutineContext().ensureActive()
         check(!Stores.settings.value.offlineMode) { "Offline mode is enabled." }
-        return ResolvedMedia(stream.audioUrl, stream.headers, client = stream.clientName,
-            quality = audioQualityOf(loudnessDb = youtubeLoudnessDb(stream.loudnessDb, stream.perceptualLoudnessDb), reported = PlayedAudio(
+        val loudness = youtubeLoudnessDb(stream.loudnessDb, stream.perceptualLoudnessDb)
+        val input = stream.contentLengthBytes?.takeIf { !retry && it > 0 }?.let {
+            StreamInput(stream.audioUrl, stream.headers, CachedTrack(song, owner, quality, it, loudness), stream.rangeChunkSizeBytes)
+        }
+        return ResolvedMedia(stream.audioUrl, stream.headers, client = stream.clientName, input = input,
+            quality = audioQualityOf(loudnessDb = loudness, reported = PlayedAudio(
                 sampleRateHz = stream.sampleRate, bitrateKbps = stream.bitrate?.div(1000), mimeType = stream.codecs ?: stream.mimeType)))
     }
 
-    private suspend fun startMedia(p: AudioEngine, song: Song, gen: Long) {
-        val media = try { resolveMedia(song) } catch (e: CancellationException) { throw e } catch (_: Exception) {
+    private suspend fun startMedia(p: AudioEngine, song: Song, gen: Long, directRetry: Boolean = false) {
+        val media = try { resolveMedia(song, retry = directRetry) } catch (e: CancellationException) { throw e } catch (_: Exception) {
             if (!currentLoad(p, song.id, gen)) return
             _state.update { it.copy(isBuffering = false, isPlaying = false, addonSource = null,
                 error = if (Stores.settings.value.offlineMode) "\"${song.title}\" is not downloaded. Turn off offline mode to stream it." else "Can't play \"${song.title}\". Check your connection or try another source.") }
@@ -823,7 +891,7 @@ object Player {
                 loadedGeneration = gen
                 p.setVolume(playbackVolume())
                 // start-paused avoids a burst of audio while a guest waits for the host's play message.
-                val accepted = p.load(media.url, media.headers, startPaused = !playWhenReady)
+                val accepted = media.loadOn(p, !playWhenReady)
                 if (!accepted && currentLoad(p, song.id, gen)) onError(gen)
                 if (currentLoad(p, song.id, gen)) {
                     _state.value.audioOutput.id?.let { p.selectAudioOutputDevice(it) }
@@ -853,15 +921,19 @@ object Player {
         if (!retried) {
             retried = true
             val resume = _state.value.positionMs
+            // A stalled add-on can start producing audio again while the fallback is being resolved.
+            loadedGeneration = -1L
+            if (failedAddon) mp?.let { player ->
+                player.submit { if (currentLoad(player, song.id, gen) && loadedGeneration == -1L) player.stop() }
+            }
             readyFor = null
-            loadedGeneration = -1
             _state.update { it.copy(isPlaying = false, isBuffering = true, audioQuality = null, addonSource = null) }
             retryJob = scope.launch {
                 if (!failedAddon && !Stores.settings.value.offlineMode) runCatching { StreamResolver.refreshAfterRejection() }
                 currentCoroutineContext().ensureActive()
                 if (gen != generation.get()) return@launch
                 pendingSeek = resume
-                mp?.let { startMedia(it, song, gen) }
+                mp?.let { startMedia(it, song, gen, directRetry = !failedAddon) }
             }
         } else {
             _state.update { it.copy(isBuffering = false, error = "Playback failed for \"${song.title}\"") }
@@ -870,7 +942,7 @@ object Player {
     }
 
     private class Events(private val p: AudioEngine, private val songId: String, private val gen: Long) : AudioEngine.Listener {
-        private fun active() = currentLoad(p, songId, gen) && loadedGeneration == gen && loadedId == songId
+        private fun active() = events === this && currentLoad(p, songId, gen) && loadedGeneration == gen && loadedId == songId
 
         /** A paused/prebuffered guest must signal ready even though it has never played. */
         private fun ready() {
@@ -1023,6 +1095,13 @@ object Player {
                     applyVolume()
                     val current = _state.value.current
                     if (current != null && Downloads.downloadedFile(current.id) == null) {
+                        val cached = settings.streamCacheMb > 0 && streamCache.tracks.value.any {
+                            it.song.id == current.id && it.owner == cacheOwner(settings)
+                        }
+                        if (cached) {
+                            load(play = playWhenReady, notify = false, startAt = _state.value.positionMs, countHistory = false)
+                            return@synchronized
+                        }
                         cancelLoading()
                         playWhenReady = false
                         mp?.let { engine -> engine.submit { engine.stop() } }
@@ -1264,7 +1343,7 @@ object Player {
                     _state.value.audioOutput.id?.let { next.engine.selectAudioOutputDevice(it) }
                     next.engine.addListener(listener)
                     next.engine.setVolume(0)
-                    if (!next.engine.load(media.url, media.headers, startPaused = true)) next.failed = true
+                    if (!media.loadOn(next.engine, true)) next.failed = true
                 }
                 updateAudioEffects()
             } catch (e: CancellationException) { throw e }
@@ -1333,11 +1412,28 @@ object Player {
         return true
     }
 
+    private val stalls = BufferWatch()
+    private var sleepWindow: java.time.LocalDate? = null
+
     @Synchronized private fun advanceAudio() {
         val s = _state.value
         val settings = Stores.settings.value
         if (remoteControlled || hooks != null) {
+            stalls.expired(-1, false, 0)
             if (prepared != null || fading != null || upgradeJob?.isActive == true) { cancelTransitions(); applyVolume() }
+            return
+        }
+        val autoWindow = if (settings.autoSleepEnabled) sleepWindowDate(java.time.LocalDateTime.now(),
+            settings.autoSleepStart, settings.autoSleepEnd) else null
+        if (autoWindow == null) sleepWindow = null
+        else if (s.isPlaying && autoWindow != sleepWindow) {
+            sleepWindow = autoWindow
+            if (sleepJob == null && !sleepTimerDue()) setSleepTimer(settings.autoSleepMinutes.coerceIn(1, 1440))
+        }
+        val watch = playWhenReady && s.isBuffering && !settings.offlineMode && !retried &&
+            (s.addonSource != null || lastClient != null && s.positionMs < 5000) && !sleepTimerDue()
+        if (stalls.expired(if (watch) loadedGeneration else -1, s.addonSource != null, System.nanoTime())) {
+            onError(loadedGeneration)
             return
         }
         if (upgradeJob?.isActive == true && (settings.offlineMode || !s.isPlaying || s.isBuffering ||

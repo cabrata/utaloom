@@ -68,7 +68,7 @@ fun HomeScreen(preview: HomePage? = null) {
     val settings by Stores.settings.state.collectAsState()
     val glass = isUtaloomGlass
     var refresh by remember { mutableIntStateOf(0) }
-    if (settings.offlineMode && preview == null) return SongListScreen("Offline downloads", "downloads")
+    if (settings.offlineMode && preview == null) return SongListScreen("Offline music", "offline")
     val result by load(listOf(settings.cookie, settings.contentLanguage, settings.contentCountry, refresh, preview)) {
         preview?.let { Result.success(it) } ?: YouTube.home()
     }
@@ -85,6 +85,7 @@ fun HomeScreen(preview: HomePage? = null) {
             val history = lib.history.filter { !settings.hideExplicit || !it.explicit }.take(12).map { it.toSongItem() }
             // Fill the content pane, including when a queue or lyrics panel opens alongside it.
             VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)) {
+                if (lib.speedDial.isNotEmpty()) item { SpeedDial(lib, settings.hideExplicit) }
                 val chips = page.chips.orEmpty().filter { it.endpoint != null }
                 if (chips.isNotEmpty()) item {
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -115,7 +116,7 @@ fun HomeScreen(preview: HomePage? = null) {
                             else {
                                 val interaction = rememberControlInteraction()
                                 OutlinedButton(playAll, Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape),
-                                    shape = CircleShape, interactionSource = interaction, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) { Text("Play all") }
+                                    shape = CircleShape, interactionSource = interaction, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) { Text(tr("Play all")) }
                             }
                         }
                     }
@@ -124,11 +125,11 @@ fun HomeScreen(preview: HomePage? = null) {
                 item { SectionTitle("Keep listening") }
                 val keepListening = listening?.items ?: history
                 if (keepListening.isEmpty()) item {
-                    Text("Play music to keep your recent listening here.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr("Play music to keep your recent listening here."), Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else item { ListeningGrid(keepListening) }
                 if (com.utaloom.data.encoreYears(lib).isNotEmpty()) item {
                     val interaction = rememberControlInteraction()
-                    TextButton({ Nav.go(Screen.Encore) }, Modifier.padding(horizontal = 8.dp).heightIn(min = 44.dp).desktopControl(interaction), interactionSource = interaction) { Text("Your Encore") }
+                    TextButton({ Nav.go(Screen.Encore) }, Modifier.padding(horizontal = 8.dp).heightIn(min = 44.dp).desktopControl(interaction), interactionSource = interaction) { Text(tr("Your Encore")) }
                 }
                 sections.filter { it !== picks && it !== listening }.forEach { s ->
                     carousel(s.title, s.items, s.endpoint?.let { ep -> { Nav.go(Screen.Browse(s.title, ep)) } })
@@ -136,7 +137,7 @@ fun HomeScreen(preview: HomePage? = null) {
                 item {
                     val interaction = rememberControlInteraction()
                     TextButton({ refresh++ }, Modifier.padding(horizontal = 8.dp).heightIn(min = 44.dp).desktopControl(interaction), interactionSource = interaction) {
-                        Icon(Icons.Default.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Refresh recommendations")
+                        Icon(Icons.Default.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(tr("Refresh recommendations"))
                     }
                 }
             }
@@ -209,7 +210,7 @@ fun ExploreScreen() {
     if (result == null) return Loading()
     if (page == null) return ErrorBox(result?.exceptionOrNull()?.message ?: "Explore unavailable")
     VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-        if (!glass) item { Text("Explore", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(24.dp)) }
+        if (!glass) item { Text(tr("Explore"), style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(24.dp)) }
         carousel("New releases", page.newReleaseAlbums)
         if (page.moodAndGenres.isNotEmpty()) {
             item { SectionTitle("Moods & genres") }
@@ -281,12 +282,12 @@ fun SearchScreen(query: String) {
         val wide = maxWidth >= 900.dp
         val edge = if (glass) glassGutter(maxWidth) else 24.dp
         VScrollColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (wide) item { Text("Results for \"$query\"", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) }
+            if (wide) item { Text(tr("Results for \"{0}\"", query), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) }
             item {
                 HScrollRow(PaddingValues(horizontal = edge), Arrangement.spacedBy(8.dp)) {
                     items(SearchFilters.keys.toList()) { f ->
                         if (glass) GlassCatalogAction(f, { filter = f }, selected = f == filter)
-                        else FilterChip(shape = CircleShape, selected = f == filter, onClick = { filter = f }, label = { Text(f) })
+                        else FilterChip(shape = CircleShape, selected = f == filter, onClick = { filter = f }, label = { Text(tr(f)) })
                     }
                 }
             }
@@ -294,14 +295,14 @@ fun SearchScreen(query: String) {
                 loading -> item { Loading(Modifier.fillMaxWidth().height(80.dp)) }
                 glass && error != null -> item {
                     Column(Modifier.padding(horizontal = edge, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Couldn't load search results. Check your connection and try again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tr("Couldn't load search results. Check your connection and try again."), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         GlassCatalogAction("Retry", { retry++ }, icon = Icons.Default.Refresh)
                     }
                 }
                 error != null -> item { Text(error!!, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error) }
                 filter == "All" -> {
                     val summaries = all?.summaries.orEmpty().map { it.copy(items = it.items.filterContent(settings)) }.filter { it.items.isNotEmpty() }
-                    if (summaries.isEmpty()) item { Text("No results", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (summaries.isEmpty()) item { Text(tr("No results"), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     else {
                         summaries.forEach { summary ->
                             if (summary.items.all { it is SongItem }) {
@@ -317,7 +318,7 @@ fun SearchScreen(query: String) {
                 }
                 else -> {
                     val visible = list.filterContent(settings)
-                    if (visible.isEmpty()) item { Text("No results", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (visible.isEmpty()) item { Text(tr("No results"), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     else {
                         resultRows(visible.size, columns) { ItemRow(visible[it]) }
                         if (continuation != null) item {
@@ -331,7 +332,7 @@ fun SearchScreen(query: String) {
                                         r.onSuccess { p -> list = list + p.items; continuation = p.continuation }.onFailure { error = it.message }
                                         more = false
                                     }
-                                }) { Text("Load more") }
+                                }) { Text(tr("Load more")) }
                             }
                         }
                     }
@@ -362,7 +363,7 @@ private fun SearchLanding() {
     if (glass && library.searchHistory.isEmpty()) return EmptyBox(hint, Icons.Default.Search)
     VScrollColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            Text(hint, Modifier.padding(horizontal = 20.dp, vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr(hint), Modifier.padding(horizontal = 20.dp, vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (library.searchHistory.isNotEmpty()) {
             item { SectionTitle("Recent searches") }
@@ -390,7 +391,7 @@ private fun SearchLanding() {
             }
             item {
                 TextButton({ Stores.library.update { it.copy(searchHistory = emptyList()) } }, Modifier.padding(horizontal = 12.dp)
-                    .pointerHoverIcon(PointerIcon.Hand)) { Text("Clear recent searches") }
+                    .pointerHoverIcon(PointerIcon.Hand)) { Text(tr("Clear recent searches")) }
             }
         }
     }
@@ -400,9 +401,9 @@ private fun SearchLanding() {
 internal fun OfflineNotice(title: String) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, style = MaterialTheme.typography.headlineSmall)
-        Text("Offline mode only uses downloaded music and cached lyrics.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Button({ Stores.settings.update { it.copy(offlineMode = false) } }) { Text("Go online") }
-        OutlinedButton({ Nav.go(Screen.SongList("Offline downloads", "downloads")) }) { Text("Open downloads") }
+        Text(tr("Offline mode only uses downloaded music and cached lyrics."), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button({ Stores.settings.update { it.copy(offlineMode = false) } }) { Text(tr("Go online")) }
+        OutlinedButton({ Nav.go(Screen.SongList("Offline downloads", "downloads")) }) { Text(tr("Open downloads")) }
     }
 }
 
@@ -410,15 +411,17 @@ internal fun OfflineNotice(title: String) {
 private fun OfflineSearch(query: String) {
     val library by Stores.library.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
-    val songs = remember(library, query, settings.hideExplicit) {
-        downloadedSongs(library).filter { (!settings.hideExplicit || !it.explicit) && "${it.title} ${it.artistText} ${it.album.orEmpty()}".contains(query.trim(), ignoreCase = true) }
+    val cached by com.utaloom.playback.streamCache.tracks.collectAsState()
+    val owner = com.utaloom.playback.cacheOwner(settings)
+    val songs = remember(library, cached, owner, query, settings.hideExplicit) {
+        (downloadedSongs(library) + cached.filter { it.owner == owner }.map { it.song }).distinctBy { it.id }.filter { (!settings.hideExplicit || !it.explicit) && "${it.title} ${it.artistText} ${it.album.orEmpty()}".contains(query.trim(), ignoreCase = true) }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val columns = (maxWidth / (420.dp * LocalDensity.current.fontScale)).toInt().coerceIn(1, 4)
         VScrollColumn(Modifier.fillMaxSize()) {
-            item { SectionTitle("Downloaded results for \"$query\"") }
-            item { Text("Offline mode: searching downloaded music on this device.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (songs.isEmpty()) item { Text("No downloaded songs match. Change your search or go online in Settings > Downloads.", Modifier.padding(24.dp)) }
+            item { SectionTitle(tr("Downloaded results for \"{0}\"", query)) }
+            item { Text(tr("Offline mode: searching downloaded music on this device."), Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (songs.isEmpty()) item { Text(tr("No downloaded songs match. Change your search or go online in Settings > Downloads."), Modifier.padding(24.dp)) }
             resultRows(songs.size, columns) { index -> SongRow(songs[index], { Player.playQueue(songs, index, "Offline search") }) }
         }
     }
@@ -447,7 +450,7 @@ fun ItemRow(item: YTItem, songs: List<Song>? = null, title: String? = null) {
                 val menuInteraction = rememberControlInteraction()
                 val control = if (glass) Modifier.size(44.dp).desktopControl(menuInteraction, CircleShape) else Modifier
                 IconButton({ menu = true }, control, interactionSource = menuInteraction) {
-                    Icon(if (glass) Icons.Default.MoreHoriz else Icons.Default.MoreVert, if (glass) "More actions for ${item.title}" else "More")
+                    Icon(if (glass) Icons.Default.MoreHoriz else Icons.Default.MoreVert, tr(if (glass) "More actions for ${item.title}" else "More"))
                 }
                 ItemMenu(item, menu) { menu = false }
             }
@@ -472,9 +475,11 @@ fun AlbumScreen(id: String) {
         item {
             CollectionHeader(a.title, listOfNotNull(a.artists?.joinToString(", ") { it.name }, a.year?.toString()).joinToString(" • "), a.thumbnail, songs, saved = saved,
                 onSave = { Library.toggleSaved("album", SavedRef(a.browseId, a.title, a.artists?.joinToString(", ") { it.name }, a.thumbnail, a.playlistId)) },
-                extra = { AccountSaveAction(a.browseId) { desired -> YouTube.likePlaylist(a.playlistId, desired) } })
+                extra = {
+                    PinAction(com.utaloom.data.HomePin("album", SavedRef(a.browseId, a.title, thumbnail = a.thumbnail)))
+                    AccountSaveAction(a.browseId) { desired -> YouTube.likePlaylist(a.playlistId, desired) } })
         }
-        if (songs.isEmpty()) item { Text("No songs available with your current content settings.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (songs.isEmpty()) item { Text(tr("No songs available with your current content settings."), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         itemsIndexed(songs) { i, song -> SongRow(song, { Player.playQueue(songs, i, a.title) }, index = i + 1, showThumb = false, playing = player.current?.id == song.id) }
         carousel("Other versions", page.otherVersions.filterContent(settings))
     }
@@ -510,7 +515,7 @@ fun CollectionHeader(
             if (subtitle.isNotBlank()) Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 color = if (glass) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = if (centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start)
-            Text(collectionSummary(songs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr(collectionSummary(songs)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(4.dp))
             if (glass) {
                 GlassCatalogTransport(songs.isNotEmpty(),
@@ -530,13 +535,13 @@ fun CollectionHeader(
                 val playInteraction = rememberControlInteraction()
                 Button({ Player.playQueue(songs, title = title) }, Modifier.heightIn(min = 44.dp).desktopControl(playInteraction, CircleShape, songs.isNotEmpty()),
                     enabled = songs.isNotEmpty(), shape = CircleShape, interactionSource = playInteraction) {
-                    Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Play")
+                    Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Play"))
                 }
                 val shuffleInteraction = rememberControlInteraction()
                 OutlinedButton({ Player.playQueue(songs, songs.indices.random(), title, shuffle = true) },
                     Modifier.heightIn(min = 44.dp).desktopControl(shuffleInteraction, CircleShape, songs.isNotEmpty()),
                     enabled = songs.isNotEmpty(), shape = CircleShape, interactionSource = shuffleInteraction) {
-                    Icon(Icons.Default.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle")
+                    Icon(Icons.Default.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Shuffle"))
                 }
                 if (onRadio != null || songs.isNotEmpty()) {
                     val radioInteraction = rememberControlInteraction()
@@ -569,7 +574,7 @@ fun CollectionHeader(
                 Text(description, maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val interaction = rememberControlInteraction()
-                TextButton({ expanded = !expanded }, Modifier.heightIn(min = 44.dp).desktopControl(interaction), interactionSource = interaction) { Text(if (expanded) "Show less" else "Show more") }
+                TextButton({ expanded = !expanded }, Modifier.heightIn(min = 44.dp).desktopControl(interaction), interactionSource = interaction) { Text(tr(if (expanded) "Show less" else "Show more")) }
             }
         }
     }
@@ -609,12 +614,12 @@ private fun AccountSaveAction(
             else {
                 val interaction = rememberControlInteraction()
                 OutlinedButton({ menu = true }, Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape, enabled),
-                    enabled = enabled, shape = CircleShape, interactionSource = interaction) { Text(label) }
+                    enabled = enabled, shape = CircleShape, interactionSource = interaction) { Text(tr(label)) }
             }
             DropdownMenu(menu, { menu = false }) {
                 // Account membership is not known for every browse result. Offer explicit commands, never infer it from local saves.
                 listOf(true to saveLabel, false to removeLabel).forEach { (desired, label) ->
-                    DropdownMenuItem({ Text(label) }, {
+                    DropdownMenuItem({ Text(tr(label)) }, {
                         menu = false; busy = true; message = null
                         scope.launch {
                             try {
@@ -629,7 +634,7 @@ private fun AccountSaveAction(
                 }
             }
         }
-        message?.let { Text(it, Modifier.widthIn(max = 240.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        message?.let { Text(tr(it), Modifier.widthIn(max = 240.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
@@ -662,12 +667,14 @@ fun PlaylistScreen(id: String) {
         item {
             CollectionHeader(p.title, p.author?.name.orEmpty(), p.thumbnail, shown, p.description, saved,
                 onSave = { Library.toggleSaved("playlist", SavedRef(p.id, p.title, p.author?.name, p.thumbnail)) },
-                extra = { AccountSaveAction(p.id) { desired -> YouTube.likePlaylist(p.id, desired) } },
+                extra = {
+                    PinAction(com.utaloom.data.HomePin("playlist", SavedRef(p.id, p.title, thumbnail = p.thumbnail)))
+                    AccountSaveAction(p.id) { desired -> YouTube.likePlaylist(p.id, desired) } },
                 onRadio = p.radioEndpoint?.let { ep -> ({ Player.startRadio(ep, p.title) }) })
         }
-        if (shown.isEmpty()) item { Text("No songs available with your current content settings.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (shown.isEmpty()) item { Text(tr("No songs available with your current content settings."), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         itemsIndexed(shown) { i, song -> SongRow(song, { Player.playQueue(shown, i, p.title) }, index = i + 1, playing = player.current?.id == song.id) }
-        error?.let { message -> item { Text(message, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) } }
+        error?.let { message -> item { Text(tr(message), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) } }
         if (cont != null) item {
             Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                 if (more) CircularProgressIndicator(Modifier.size(24.dp))
@@ -684,7 +691,7 @@ fun PlaylistScreen(id: String) {
                                     .onFailure { error = "Couldn't load more songs. Your loaded songs are kept. Retry below." }
                             } finally { more = false }
                         }
-                    }, Modifier.heightIn(min = 44.dp).desktopControl(interaction), interactionSource = interaction) { Text(if (error == null) "Load more" else "Retry loading more") }
+                    }, Modifier.heightIn(min = 44.dp).desktopControl(interaction), interactionSource = interaction) { Text(tr(if (error == null) "Load more" else "Retry loading more")) }
                 }
             }
         }
@@ -717,7 +724,7 @@ private fun GlassArtistHeader(
                 if (onShuffle != null) {
                     val interaction = rememberControlInteraction()
                     FilledIconButton(onShuffle, Modifier.size(52.dp).desktopControl(interaction, CircleShape),
-                        shape = CircleShape, interactionSource = interaction) { Icon(Icons.Default.Shuffle, "Shuffle") }
+                        shape = CircleShape, interactionSource = interaction) { Icon(Icons.Default.Shuffle, tr("Shuffle")) }
                 }
             }
         }
@@ -778,6 +785,7 @@ fun ArtistScreen(id: String) {
                         }
                         GlassCatalogAction(if (saved) "Saved on device" else "Save on device", toggleSaved,
                             icon = if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder)
+                        PinAction(com.utaloom.data.HomePin("artist", SavedRef(artist.id, artist.title, thumbnail = artist.thumbnail)))
                         AccountSaveAction(artist.id, "Subscribe on YouTube Music", "Unsubscribe on YouTube Music") { desired ->
                             YouTube.subscribeChannel(artist.channelId ?: artist.id, desired)
                         }
@@ -794,14 +802,14 @@ fun ArtistScreen(id: String) {
                             val interaction = rememberControlInteraction()
                             Button(play,
                                 Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape), shape = CircleShape, interactionSource = interaction) {
-                                Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Play")
+                                Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Play"))
                             }
                         }
                         if (canShuffle) {
                             val interaction = rememberControlInteraction()
                             OutlinedButton(shuffle,
                                 Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape), shape = CircleShape, interactionSource = interaction) {
-                                Icon(Icons.Default.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle")
+                                Icon(Icons.Default.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Shuffle"))
                             }
                         }
                         a.artist.radioEndpoint?.let { ep ->
@@ -816,8 +824,9 @@ fun ArtistScreen(id: String) {
                         OutlinedButton(toggleSaved,
                             Modifier.heightIn(min = 44.dp).desktopControl(interaction, CircleShape), shape = CircleShape, interactionSource = interaction) {
                             Icon(if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp)); Text(if (saved) "Saved on device" else "Save on device")
+                            Spacer(Modifier.width(6.dp)); Text(tr(if (saved) "Saved on device" else "Save on device"))
                         }
+                        PinAction(com.utaloom.data.HomePin("artist", SavedRef(artist.id, artist.title, thumbnail = artist.thumbnail)))
                         AccountSaveAction(a.artist.id, "Subscribe on YouTube Music", "Unsubscribe on YouTube Music") { desired ->
                             YouTube.subscribeChannel(a.artist.channelId ?: a.artist.id, desired)
                         }
@@ -838,7 +847,7 @@ fun ArtistScreen(id: String) {
         }
         if (!a.description.isNullOrBlank() || !a.subscriberCountText.isNullOrBlank() || !a.monthlyListenerCount.isNullOrBlank()) item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("About", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                Text(tr("About"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
                 listOfNotNull(a.subscriberCountText, a.monthlyListenerCount).filter { it.isNotBlank() }.forEach {
                     Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 }
@@ -846,7 +855,7 @@ fun ArtistScreen(id: String) {
                     Text(a.description!!, maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                     val interaction = rememberControlInteraction()
-                    TextButton({ expanded = !expanded }, Modifier.heightIn(min = 44.dp).desktopControl(interaction), interactionSource = interaction) { Text(if (expanded) "Show less" else "Show more") }
+                    TextButton({ expanded = !expanded }, Modifier.heightIn(min = 44.dp).desktopControl(interaction), interactionSource = interaction) { Text(tr(if (expanded) "Show less" else "Show more")) }
                 }
             }
         }
@@ -854,12 +863,12 @@ fun ArtistScreen(id: String) {
             val shown = section.items.filterContent(settings)
             val more = section.moreEndpoint?.let { ep -> { Nav.go(Screen.ArtistItems(section.title, ep)) } }
             if (shown.isNotEmpty() && shown.all { it is SongItem }) {
-                item { SectionTitle(section.title) { if (more != null) TextButton(more, Modifier.heightIn(min = 44.dp).pointerHoverIcon(PointerIcon.Hand)) { Text("More") } } }
+                item { SectionTitle(section.title) { if (more != null) TextButton(more, Modifier.heightIn(min = 44.dp).pointerHoverIcon(PointerIcon.Hand)) { Text(tr("More")) } } }
                 val sectionSongs = shown.filterIsInstance<SongItem>().map { it.toSong() }
                 itemsIndexed(sectionSongs) { index, song -> SongRow(song, { Player.playQueue(sectionSongs, index, section.title) }, playing = player.current?.id == song.id) }
             } else carousel(section.title, shown, more)
         }
-        if (a.sections.isEmpty()) item { Text("No releases available for this artist.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (a.sections.isEmpty()) item { Text(tr("No releases available for this artist."), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
@@ -911,7 +920,7 @@ fun ArtistItemsScreen(title: String, endpoint: BrowseEndpoint) {
                             .onSuccess { list += it.items; cont = it.continuation }
                         more = false
                     }
-                }) { Text("Load more") }
+                }) { Text(tr("Load more")) }
             }
         }
     }

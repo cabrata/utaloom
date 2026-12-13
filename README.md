@@ -48,9 +48,24 @@ Both platforms compile the same Utaloom UI, library, extraction, lyrics and List
 - System tray, media keys, global keyboard shortcuts, mini player, Dynamic Island, Windows Now Playing (SMTC) and Linux MPRIS
 - Portable library/settings backups with credential exclusion and merge-only restore
 
+## Desktop listening and library controls
+
+- **Settings → Appearance → Interface language** switches between English and Bahasa Indonesia without changing the YouTube catalog or lyrics language.
+- **Speed Dial** pins songs, artists, albums and playlists to Home. Use the item menu or the collection page to pin, then click the pin on Home to remove it.
+- **Settings → Downloads & storage → Streaming cache** sets the cache limit (512 MiB by default). Complete YouTube audio files with a known size appear in **Library → Cached songs** and can play offline. Clearing the cache leaves intentional downloads alone. BitChord add-ons bypass this cache.
+- **Settings → Player & audio** includes AutoEq headphone search and an automatic sleep timer. A selected [AutoEq profile](https://github.com/jaakkopasanen/AutoEq/tree/master/results) is mapped onto VLC’s ten bands. The timer starts once when music plays within the selected local time window. A window can span midnight.
+- **Encore → Play stories** automatically advances the yearly recap with optional short clips. Replay peaks are used when available. Clips play separately from the queue and listening statistics.
+- **Recognize music** keeps the last 20 matches on this device. Clear them from the recognition screen. Audio samples and fingerprints are excluded from history.
+
+### Spotify Library
+
+Open **Library → Spotify Library** to browse Liked Songs and playlists. To connect, register `http://127.0.0.1:43817/callback` as a redirect URI in your [Spotify developer app](https://developer.spotify.com/dashboard), enter the public Client ID and authorize read access in the browser. No client secret is required. Access stays in memory for this session. Reconnect if it expires. Spotify controls which playlists your app can read.
+
+The library uses [authorization code with PKCE](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow) independently of Spotify Canvas. Tracks are matched in batches against YouTube Music, so unavailable tracks can be skipped. Spotify playlists remain unchanged.
+
 ## Hi-Res and Dolby Atmos
 
-1. Enable a compatible add-on in **Settings → Music sources**. Playback starts with YouTube Music. **Automatic**, **Lossless** and **Hi-Res lossless** check add-ons in the background, then switch at the current position only when a better matching stream is ready. Failed upgrades leave the original audio playing.
+1. Enable a compatible add-on in **Settings → Music sources**. Playback checks downloads and the matching streaming cache first, then tries YouTube Music. If no YouTube stream is available, compatible add-ons can supply the track. **Automatic**, **Lossless** and **Hi-Res lossless** check add-ons in the background, then switch at the current position only when a better matching stream is ready. Failed upgrades leave the original audio playing. If an active add-on stalls for five seconds, the player tries to resume from YouTube at the same position.
 2. Enable **Prefer Dolby Atmos** to try Atmos mixes before stereo. Turn it off to prioritize stereo Hi-Res. **Hi-Res lossless** requests the highest advertised option within each source's quality limit. **High (YouTube)** and **Low (YouTube)** bypass add-ons.
 3. Open **Audio details** in the player to inspect the source, selected VLC track and volume normalization. For a solo online stream, **Reload track** reloads at the current position. Spatial rendering depends on the source, decoder and output device.
 

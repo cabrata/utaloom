@@ -134,6 +134,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlin.math.abs
 import com.utaloom.data.Library
+import com.utaloom.data.HomePin
 import com.utaloom.data.SavedRef
 import com.utaloom.data.Song
 import com.utaloom.data.Stores
@@ -300,7 +301,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, action: (@Composab
         BoxWithConstraints(modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = glassGutter(maxWidth)).padding(top = 12.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(text, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                Text(tr(text), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).semantics { heading() })
                 action?.invoke()
             }
@@ -308,7 +309,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, action: (@Composab
         return
     }
     Row(modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        Text(tr(text), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         action?.invoke()
     }
 }
@@ -325,11 +326,11 @@ fun Loading(modifier: Modifier = Modifier.fillMaxSize()) = Box(modifier, content
 fun ErrorBox(message: String, retry: (() -> Unit)? = null) = VScrollBox(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (isUtaloomGlass) {
-            Text(message, Modifier.widthIn(max = 440.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr(message), Modifier.widthIn(max = 440.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (retry != null) GlassCatalogAction("Retry", retry)
         } else {
-            Text(message, color = MaterialTheme.colorScheme.error)
-            if (retry != null) TextButton(retry) { Text("Retry") }
+            Text(tr(message), color = MaterialTheme.colorScheme.error)
+            if (retry != null) TextButton(retry) { Text(tr("Retry")) }
         }
     }
 }
@@ -338,7 +339,7 @@ fun ErrorBox(message: String, retry: (() -> Unit)? = null) = VScrollBox(Modifier
 fun EmptyBox(message: String, icon: ImageVector = Icons.Default.MusicNote) = VScrollBox(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(icon, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(message, if (isUtaloomGlass) Modifier.widthIn(max = 440.dp) else Modifier,
+        Text(tr(message), if (isUtaloomGlass) Modifier.widthIn(max = 440.dp) else Modifier,
             textAlign = if (isUtaloomGlass) TextAlign.Center else TextAlign.Unspecified, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -431,13 +432,13 @@ fun SongRow(
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
             if (index != null && !showThumb) Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
-                if (playing) Icon(Icons.AutoMirrored.Filled.VolumeUp, "Now playing", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                if (playing) Icon(Icons.AutoMirrored.Filled.VolumeUp, tr("Now playing"), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                 else Text("$index", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             if (showThumb) Box {
                 Thumb(song.thumbnail, artSize, artShape)
                 if (playing) Box(Modifier.size(artSize).clip(artShape).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Filled.VolumeUp, "Now playing", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.VolumeUp, tr("Now playing"), tint = Color.White)
                 }
             }
             Column(Modifier.weight(1f)) {
@@ -450,9 +451,9 @@ fun SongRow(
                     },
                     color = if (playing && !glass) colors.onSecondaryContainer else colors.onSurface)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isLiked) Icon(Icons.Default.Favorite, "Liked", Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
-                    if (song.explicit) Icon(Icons.Default.Explicit, "Explicit", Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (Downloads.isDownloaded(song.id)) Icon(Icons.Default.DownloadDone, "Downloaded", Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
+                    if (isLiked) Icon(Icons.Default.Favorite, tr("Liked"), Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
+                    if (song.explicit) Icon(Icons.Default.Explicit, tr("Explicit"), Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (Downloads.isDownloaded(song.id)) Icon(Icons.Default.DownloadDone, tr("Downloaded"), Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
                     Text(songRowSubtitle(song), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = if (artSize >= 58.dp || (glass && !compact)) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 }
@@ -485,6 +486,7 @@ fun SongMenu(song: Song, expanded: Boolean, onDismiss: () -> Unit, extra: (@Comp
             MenuItem("Start radio", Icons.Default.Radio) { Player.playRadio(song); onDismiss() }
         }
         HorizontalDivider()
+        PinAction(HomePin("song", SavedRef(song.id, song.title, song.artistText, song.thumbnail), song), true, onDismiss)
         val liked = Library.isLiked(song.id)
         MenuItem(if (liked) "Remove from liked" else "Like", if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder) { Library.toggleLike(song); onDismiss() }
         MenuItem("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { addTo = true }
@@ -500,7 +502,7 @@ fun SongMenu(song: Song, expanded: Boolean, onDismiss: () -> Unit, extra: (@Comp
 
 @Composable
 fun MenuItem(text: String, icon: ImageVector, onClick: () -> Unit) =
-    DropdownMenuItem(text = { Text(text) }, onClick = onClick, leadingIcon = { Icon(icon, null) },
+    DropdownMenuItem(text = { Text(tr(text)) }, onClick = onClick, leadingIcon = { Icon(icon, null) },
         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand))
 
 @Composable
@@ -509,13 +511,13 @@ fun AddToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add to playlist") },
+        title = { Text(tr("Add to playlist")) },
         text = {
             if (isUtaloomGlass) {
                 val settings by Stores.settings.state.collectAsState()
                 VScrollColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     item {
-                        OutlinedTextField(name, { name = it }, label = { Text("New playlist") }, singleLine = true,
+                        OutlinedTextField(name, { name = it }, label = { Text(tr("New playlist")) }, singleLine = true,
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), shape = GlassButtonShape)
                     }
                     items(lib.playlists, key = { it.id }) { playlist ->
@@ -546,11 +548,11 @@ fun AddToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(name, { name = it }, label = { Text("New playlist") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(name, { name = it }, label = { Text(tr("New playlist")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         },
-        confirmButton = { TextButton({ if (name.isNotBlank()) { Library.createPlaylist(name.trim(), songs); onDismiss() } }, enabled = name.isNotBlank()) { Text("Create") } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton({ if (name.isNotBlank()) { Library.createPlaylist(name.trim(), songs); onDismiss() } }, enabled = name.isNotBlank()) { Text(tr("Create")) } },
+        dismissButton = { TextButton(onDismiss) { Text(tr("Cancel")) } },
     )
 }
 
@@ -657,6 +659,7 @@ fun ItemMenu(item: YTItem, expanded: Boolean, onDismiss: () -> Unit) {
                 is PlaylistItem -> item.radioEndpoint
                 else -> null
             }?.let { ep -> MenuItem("Start radio", Icons.Default.Radio) { Player.startRadio(ep, item.title); onDismiss() } }
+            if (item is AlbumItem || item is ArtistItem || item is PlaylistItem) PinAction(HomePin(kind, ref), true, onDismiss)
             val saved = Library.isSaved(kind, ref.id)
             MenuItem(if (saved) "Remove from library" else "Save to library", if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder) {
                 Library.toggleSaved(kind, ref); onDismiss()
@@ -673,7 +676,7 @@ internal fun artworkColumns(width: Dp, fontScale: Float): Int {
 fun LazyListScope.carousel(title: String, items: List<YTItem>, onMore: (() -> Unit)? = null) {
     if (items.isEmpty()) return
     item {
-        SectionTitle(title) { if (onMore != null) TextButton(onMore) { Text("More") } }
+        SectionTitle(title) { if (onMore != null) TextButton(onMore) { Text(tr("More")) } }
     }
     val songsOnly = items.all { it is SongItem }
     item {

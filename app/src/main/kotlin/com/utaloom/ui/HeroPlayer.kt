@@ -215,7 +215,7 @@ internal fun AndroidFullPlayer(onClose: () -> Unit, fullscreen: Boolean, onToggl
                     } else {
                         val closeInteraction = rememberControlInteraction()
                         IconButton(onClose, Modifier.size(48.dp).desktopControl(closeInteraction), interactionSource = closeInteraction) {
-                            Icon(Icons.Default.ExpandMore, "Close player")
+                            Icon(Icons.Default.ExpandMore, tr("Close player"))
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -223,8 +223,8 @@ internal fun AndroidFullPlayer(onClose: () -> Unit, fullscreen: Boolean, onToggl
                 }
                 s.error?.let { error ->
                     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer, maxLines = 2)
-                        TextButton(Player::clearError) { Text("Dismiss") }
+                        Text(tr(error), Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer, maxLines = 2)
+                        TextButton(Player::clearError) { Text(tr("Dismiss")) }
                     }
                 }
                 if (guest) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GuestBadge() }
@@ -296,8 +296,8 @@ internal fun AndroidFullPlayer(onClose: () -> Unit, fullscreen: Boolean, onToggl
         if (share && song != null) PlayerShareDialog(song) { share = false }
         if (room) AlertDialog(onDismissRequest = { room = false }, modifier = Modifier.widthIn(max = 640.dp).onPreviewKeyEvent {
             if (it.key == Key.Escape && it.type == KeyEventType.KeyDown) { room = false; true } else false
-        }, title = { Text("Listen Together") }, text = { Box(Modifier.fillMaxWidth().heightIn(max = 460.dp)) { TogetherScreen() } },
-            confirmButton = { TextButton({ room = false }) { Text("Close") } })
+        }, title = { Text(tr("Listen Together")) }, text = { Box(Modifier.fillMaxWidth().heightIn(max = 460.dp)) { TogetherScreen() } },
+            confirmButton = { TextButton({ room = false }) { Text(tr("Close")) } })
     }
 }
 
@@ -454,7 +454,7 @@ private fun PlayerIdentity(song: Song?, singleLine: Boolean, spacious: Boolean =
             glass -> MaterialTheme.typography.headlineMedium.copy(fontSize = 26.sp, lineHeight = 30.sp)
             else -> MaterialTheme.typography.headlineSmall
         }
-        Text(song?.title ?: "Nothing playing", style = title,
+        Text(tr(song?.title ?: "Nothing playing"), style = title,
             fontWeight = FontWeight.Bold, maxLines = if (singleLine) 1 else 2, overflow = TextOverflow.Ellipsis)
         song?.artistText?.takeIf { it.isNotBlank() }?.let { artist ->
             val subtitle = when {
@@ -484,7 +484,7 @@ private fun PlayerTitle(song: Song?, glass: Boolean, onShare: () -> Unit, single
                 Surface(shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 3.dp, bottomEnd = 3.dp), color = fill) {
                     val interaction = rememberControlInteraction()
                     IconButton(onShare, Modifier.size(48.dp).desktopControl(interaction), interactionSource = interaction) {
-                        Icon(Icons.Default.Share, "Share song", tint = ink)
+                        Icon(Icons.Default.Share, tr("Share song"), tint = ink)
                     }
                 }
                 Surface(shape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 24.dp, bottomEnd = 24.dp), color = fill) {
@@ -535,7 +535,7 @@ private fun AndroidTransport(s: PlayerState, guest: Boolean, glass: Boolean, sma
             val interaction = rememberControlInteraction()
             IconButton(Player::previous, Modifier.size(size).desktopControl(interaction, CircleShape, !guest && s.current != null),
                 enabled = !guest && s.current != null, interactionSource = interaction) {
-                Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(28.dp))
+                Icon(Icons.Default.SkipPrevious, tr("Previous"), Modifier.size(28.dp))
             }
         }
         val interaction = rememberControlInteraction()
@@ -545,16 +545,16 @@ private fun AndroidTransport(s: PlayerState, guest: Boolean, glass: Boolean, sma
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary), contentPadding = PaddingValues(horizontal = 16.dp)) {
             if (s.isBuffering) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
-            else Icon(if (s.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, if (s.isPlaying) "Pause" else "Play",
+            else Icon(if (s.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, tr(if (s.isPlaying) "Pause" else "Play"),
                 Modifier.size(if (spacious) 36.dp else 30.dp))
             Spacer(Modifier.width(8.dp))
-            Text(if (s.isPlaying) "Pause" else "Play", style = MaterialTheme.typography.titleMedium)
+            Text(tr(if (s.isPlaying) "Pause" else "Play"), style = MaterialTheme.typography.titleMedium)
         }
         Surface(shape = CircleShape, color = foreground.copy(alpha = 0.16f)) {
             val interaction = rememberControlInteraction()
             IconButton({ Player.next() }, Modifier.size(size).desktopControl(interaction, CircleShape, !guest && s.hasNext),
                 enabled = !guest && s.hasNext, interactionSource = interaction) {
-                Icon(Icons.Default.SkipNext, "Next", Modifier.size(28.dp))
+                Icon(Icons.Default.SkipNext, tr("Next"), Modifier.size(28.dp))
             }
         }
     }
@@ -574,7 +574,7 @@ private fun GlassPlayerActions(page: PlayerPage, state: PlayerState, onOutput: (
             .desktopControl(outputInteraction, GlassCapsuleShape).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(outputIcon(state), "Audio output", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(outputIcon(state), tr("Audio output"), Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(state.audioOutput.name, style = MaterialTheme.typography.labelMedium, maxLines = 1,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
         }
@@ -640,7 +640,7 @@ private fun PlayerModeRow(
                     val interaction = rememberControlInteraction()
                     IconButton(onMenu, Modifier.size(48.dp).desktopControl(interaction, CircleShape, s.current != null),
                         enabled = s.current != null, interactionSource = interaction) {
-                        Icon(Icons.Default.MoreVert, "More options", tint = inverse)
+                        Icon(Icons.Default.MoreVert, tr("More options"), tint = inverse)
                     }
                 }
                 menu()
@@ -663,7 +663,7 @@ private fun HeroVolume(s: PlayerState, onOutput: () -> Unit) {
         }
         val muteInteraction = rememberControlInteraction()
         IconButton(Player::toggleMute, Modifier.size(48.dp).desktopControl(muteInteraction), interactionSource = muteInteraction) {
-            Icon(if (s.muted || s.volume == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, if (s.muted) "Unmute" else "Mute")
+            Icon(if (s.muted || s.volume == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, tr(if (s.muted) "Unmute" else "Mute"))
         }
         val volumeColors = SliderDefaults.colors(activeTrackColor = MaterialTheme.colorScheme.onSurface,
             inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
@@ -683,18 +683,18 @@ private fun outputIcon(s: PlayerState) = if (listOf("headphone", "headset", "ear
 @Composable
 private fun PlayerPanelHeading(page: PlayerPage, focused: Boolean, onFocus: () -> Unit, onClose: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (page == PlayerPage.LYRICS) "Lyrics" else "Up next", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+        Text(tr(if (page == PlayerPage.LYRICS) "Lyrics" else "Up next"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (page == PlayerPage.LYRICS) {
             val interaction = rememberControlInteraction()
             IconButton(onFocus, Modifier.size(48.dp).desktopControl(interaction, CircleShape), interactionSource = interaction) {
                 Icon(if (focused) Icons.Default.CloseFullscreen else Icons.Default.OpenInFull,
-                    if (focused) "Restore player controls" else "Expand lyrics")
+                    tr(if (focused) "Restore player controls" else "Expand lyrics"))
             }
         }
         val closeInteraction = rememberControlInteraction()
         IconButton(onClose, Modifier.size(48.dp).desktopControl(closeInteraction), interactionSource = closeInteraction) {
-            Icon(Icons.Default.Close, "Now playing")
+            Icon(Icons.Default.Close, tr("Now playing"))
         }
     }
 }
@@ -736,24 +736,24 @@ private fun PlayerLyricPreview(onOpen: () -> Unit) {
 private fun PlayerDetails(s: PlayerState, onDismiss: () -> Unit, onSources: () -> Unit) {
     AlertDialog(onDismissRequest = onDismiss, modifier = Modifier.widthIn(max = 560.dp).onPreviewKeyEvent {
         if (it.key == Key.Escape && it.type == KeyEventType.KeyDown) { onDismiss(); true } else false
-    }, title = { Text("Details") }, text = {
+    }, title = { Text(tr("Details")) }, text = {
         VScrollBox(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 s.current?.let { song ->
                     Text(song.title, fontWeight = FontWeight.Bold)
                     if (song.artistText.isNotBlank()) Text(song.artistText)
                     song.album?.let { Text("Album: $it") }
-                    Text("Duration: ${formatTime(s.durationMs)}")
-                    Text("Track ID: ${song.id}")
+                    Text(tr("Duration: ${formatTime(s.durationMs)}"))
+                    Text(tr("Track ID: ${song.id}"))
                     DownloadButton(song)
                 }
                 HorizontalDivider()
-                Text("Source: ${s.audioQuality?.source ?: s.addonSource ?: "Not available"}")
+                Text(tr("Source: ${s.audioQuality?.source ?: s.addonSource ?: "Not available"}"))
                 AudioQualityButton(s)
-                TextButton(onSources, Modifier.heightIn(min = 44.dp)) { Text("Configure music sources") }
+                TextButton(onSources, Modifier.heightIn(min = 44.dp)) { Text(tr("Configure music sources")) }
             }
         }
-    }, confirmButton = { TextButton(onDismiss) { Text("Close") } })
+    }, confirmButton = { TextButton(onDismiss) { Text(tr("Close")) } })
 }
 
 @Composable
@@ -763,10 +763,10 @@ private fun PlayerShareDialog(song: Song, onDismiss: () -> Unit) {
     var copied by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest = onDismiss, modifier = Modifier.onPreviewKeyEvent {
         if (it.key == Key.Escape && it.type == KeyEventType.KeyDown) { onDismiss(); true } else false
-    }, title = { Text("Share song") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(song.title, fontWeight = FontWeight.Bold); Text(song.artistText); link?.let { Text(it) }; if (copied) Text("Copied") }
-    }, confirmButton = { TextButton({ clipboard.setText(AnnotatedString(link ?: "${song.title}\n${song.artistText}")); copied = true }) { Icon(Icons.Default.ContentCopy, null); Spacer(Modifier.width(8.dp)); Text(if (link != null) "Copy link" else "Copy song") } },
-        dismissButton = { TextButton(onDismiss) { Text("Close") } })
+    }, title = { Text(tr("Share song")) }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(song.title, fontWeight = FontWeight.Bold); Text(song.artistText); link?.let { Text(it) }; if (copied) Text(tr("Copied")) }
+    }, confirmButton = { TextButton({ clipboard.setText(AnnotatedString(link ?: "${song.title}\n${song.artistText}")); copied = true }) { Icon(Icons.Default.ContentCopy, null); Spacer(Modifier.width(8.dp)); Text(tr(if (link != null) "Copy link" else "Copy song")) } },
+        dismissButton = { TextButton(onDismiss) { Text(tr("Close")) } })
 }
 
 /** Glass mini-player follows Android's sleeve/title/play/next row, with a separate title action. */
@@ -803,11 +803,11 @@ internal fun AndroidCompactPlayer(onOpenFull: () -> Unit, onFullscreen: (() -> U
                     IconButton(Player::playPause, Modifier.size(48.dp).desktopControl(playInteraction, enabled = !guest),
                         enabled = !guest, interactionSource = playInteraction) {
                         if (s.isBuffering) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                        else Icon(if (s.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, if (s.isPlaying) "Pause" else "Play", Modifier.size(28.dp))
+                        else Icon(if (s.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, tr(if (s.isPlaying) "Pause" else "Play"), Modifier.size(28.dp))
                     }
                     val nextInteraction = rememberControlInteraction()
                     IconButton({ Player.next() }, Modifier.size(48.dp).desktopControl(nextInteraction, enabled = !guest && s.hasNext),
-                        enabled = !guest && s.hasNext, interactionSource = nextInteraction) { Icon(Icons.Default.SkipNext, "Next", Modifier.size(28.dp)) }
+                        enabled = !guest && s.hasNext, interactionSource = nextInteraction) { Icon(Icons.Default.SkipNext, tr("Next"), Modifier.size(28.dp)) }
                 }
                 if (onFullscreen != null) FullscreenButton(false, onFullscreen)
             }

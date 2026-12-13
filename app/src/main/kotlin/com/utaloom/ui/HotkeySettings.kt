@@ -29,9 +29,9 @@ fun HotkeySettings() {
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Enable global shortcuts", style = MaterialTheme.typography.titleMedium)
+                Text(tr("Enable global shortcuts"), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Control playback system-wide when Utaloom is minimized or in the background.",
+                    tr("Control playback system-wide when Utaloom is minimized or in the background."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -78,7 +78,7 @@ fun HotkeySettings() {
                 TextButton(onClick = {
                     Stores.settings.update { it.copy(globalHotkeys = defaultGlobalHotkeys) }
                 }) {
-                    Text("Reset all defaults")
+                    Text(tr("Reset all defaults"))
                 }
             }
         }
@@ -98,7 +98,7 @@ fun HotkeySettings() {
                 ) {
                     Icon(
                         imageVector = Icons.Default.Warning,
-                        contentDescription = "Warning",
+                        contentDescription = tr("Warning"),
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(20.dp),
                     )
@@ -136,7 +136,7 @@ fun HotkeySettings() {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = label,
+                            text = tr(label),
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodyMedium,
                         )

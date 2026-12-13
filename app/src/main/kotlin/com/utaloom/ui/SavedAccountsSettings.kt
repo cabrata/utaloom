@@ -60,9 +60,9 @@ fun SavedAccountsSettings(onSessionChanged: () -> Unit = ::applySession) {
     }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Saved YouTube Music accounts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+        Text(tr("Saved YouTube Music accounts"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         Text(
-            "Save signed-in identities on this device. Switching stops account-bound sync work and turns like sync off until enabled for new account.",
+            tr("Save signed-in identities on this device. Switching stops account-bound sync work and turns like sync off until enabled for new account."),
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 24.dp),
         )
@@ -72,21 +72,21 @@ fun SavedAccountsSettings(onSessionChanged: () -> Unit = ::applySession) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(current?.displayName() ?: "No valid signed-in account", style = MaterialTheme.typography.bodyLarge)
+                Text(tr(current?.displayName() ?: "No valid signed-in account"), style = MaterialTheme.typography.bodyLarge)
                 current?.email?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Button(
                 onClick = { runAction({ SavedAccounts.saveCurrent() }) },
                 enabled = current != null && !busy && !SavedAccounts.loadFailed,
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-            ) { Text(if (current != null && accounts.any { it.id == current.id }) "Update saved" else "Save account") }
+            ) { Text(tr(if (current != null && accounts.any { it.id == current.id }) "Update saved" else "Save account")) }
         }
         if (SavedAccounts.loadFailed) {
-            Text("Saved accounts could not be loaded. Existing saved-accounts.json was kept. Restore a valid copy in the Utaloom data folder, then restart. Current login is unchanged.",
+            Text(tr("Saved accounts could not be loaded. Existing saved-accounts.json was kept. Restore a valid copy in the Utaloom data folder, then restart. Current login is unchanged."),
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         }
         if (accounts.isEmpty() && !SavedAccounts.loadFailed) {
-            Text("No saved accounts. Use Save account after signing in.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+            Text(tr("No saved accounts. Use Save account after signing in."), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         } else {
             HorizontalDivider(Modifier.padding(horizontal = 24.dp))
             accounts.forEach { account ->
@@ -108,8 +108,8 @@ fun SavedAccountsSettings(onSessionChanged: () -> Unit = ::applySession) {
         val active = account.id == activeId
         AlertDialog(
             onDismissRequest = { if (!busy) pendingRemove = null },
-            title = { Text(if (active) "Remove active account?" else "Remove saved account?") },
-            text = { Text(if (active) "This removes saved credentials and signs out. Local library stays on this device." else "This removes saved credentials. Current login stays active.") },
+            title = { Text(tr(if (active) "Remove active account?" else "Remove saved account?")) },
+            text = { Text(tr(if (active) "This removes saved credentials and signs out. Local library stays on this device." else "This removes saved credentials. Current login stays active.")) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -117,9 +117,9 @@ fun SavedAccountsSettings(onSessionChanged: () -> Unit = ::applySession) {
                         runAction({ SavedAccounts.remove(account.id) }, after = { if (active) onSessionChanged() })
                     },
                     enabled = !busy,
-                ) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                ) { Text(tr("Remove"), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton({ pendingRemove = null }, enabled = !busy) { Text("Cancel") } },
+            dismissButton = { TextButton({ pendingRemove = null }, enabled = !busy) { Text(tr("Cancel")) } },
         )
     }
 }
@@ -141,10 +141,10 @@ private fun SavedAccountRow(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(account.displayName(), style = MaterialTheme.typography.bodyLarge)
             account.email.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (active) Text("Active", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            if (active) Text(tr("Active"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         }
-        if (!active) OutlinedButton(onClick = onActivate, enabled = enabled, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Use") }
-        TextButton(onClick = onRemove, enabled = enabled, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text("Remove") }
+        if (!active) OutlinedButton(onClick = onActivate, enabled = enabled, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text(tr("Use")) }
+        TextButton(onClick = onRemove, enabled = enabled, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text(tr("Remove")) }
     }
 }
 
