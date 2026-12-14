@@ -13,8 +13,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.skiaCanvas
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
@@ -46,21 +46,17 @@ internal fun CanvasVideo(url: String, playing: Boolean, modifier: Modifier = Mod
     }
     SideEffect { player.setPlaying(playing) }
     LaunchedEffect(player) {
-        var ready = false
-        val startedAt = System.nanoTime()
-        while (isActive) {
-            if (player.failed || !ready && System.nanoTime() - startedAt > 15_000_000_000L) {
-                readyCallback(false)
-                errorCallback()
-                break
+        if (withTimeoutOrNull(15_000) { player.awaitUpdate() } != null && !player.failed) {
+            revision = player.revision.get()
+            readyCallback(true)
+            while (!player.failed) {
+                player.awaitUpdate()
+                revision = player.revision.get()
             }
-            val latest = player.revision.get()
-            if (latest != revision) {
-                revision = latest
-                if (!ready) { ready = true; readyCallback(true) }
-            }
-            delay(33)
         }
+        player.close()
+        readyCallback(false)
+        errorCallback()
     }
     Canvas(modifier.clipToBounds()) {
         if (revision > 0) player.draw(drawContext.canvas.skiaCanvas, size.width, size.height)
@@ -71,10 +67,14 @@ internal fun CanvasVideo(url: String, playing: Boolean, modifier: Modifier = Mod
 internal class CanvasVideoPlayer(private val url: String, playing: Boolean) : AutoCloseable {
     private val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "utaloom-canvas").apply { isDaemon = true } }
     private val closed = AtomicBoolean()
+    // Only the newest frame matters. A paused decoder leaves the UI asleep until resume or error.
+    private val updates = Channel<Unit>(Channel.CONFLATED)
     private val frameLock = Any()
     private var pixels = ByteArray(0)
     private var info: ImageInfo? = null
     private var pitch = 0
+    private var image: Image? = null
+    private var drawnRevision = 0L
     private var lastFrameAt = 0L
     private var factory: MediaPlayerFactory? = null
     private var player: EmbeddedMediaPlayer? = null
@@ -91,7 +91,8 @@ internal class CanvasVideoPlayer(private val url: String, playing: Boolean) : Au
             try {
                 if (closed.get()) return@execute
                 check(NativeLibs.discoverVlc() == null) { "VLC unavailable" }
-                val nativeFactory = MediaPlayerFactory("--no-audio", "--no-osd", "--no-video-title-show", "--no-sub-autodetect-file", "--avcodec-hw=none",
+                // Frame threads each retain full source frames, even though the output is a small sleeve.
+                val nativeFactory = MediaPlayerFactory("--no-audio", "--no-osd", "--no-video-title-show", "--no-sub-autodetect-file", "--avcodec-hw=none", "--avcodec-threads=2",
                     if (System.getenv("UTALOOM_DEBUG") == null) "--quiet" else "--verbose=1")
                 factory = nativeFactory
                 val nativePlayer = nativeFactory.mediaPlayers().newEmbeddedMediaPlayer()
@@ -107,35 +108,45 @@ internal class CanvasVideoPlayer(private val url: String, playing: Boolean) : Au
                     override fun lock(mediaPlayer: MediaPlayer) {}
                     override fun unlock(mediaPlayer: MediaPlayer) {}
                     override fun display(mediaPlayer: MediaPlayer, buffers: Array<ByteBuffer>, format: BufferFormat, displayWidth: Int, displayHeight: Int) {
-                        if (closed.get() || failed || !shouldPlay && revision.get() > 0) return
                         synchronized(frameLock) {
+                            if (closed.get() || failed || !shouldPlay && revision.get() > 0) return
                             val now = System.nanoTime()
                             if (now - lastFrameAt < 30_000_000L) return
                             lastFrameAt = now
                             pitch = format.pitches[0]
                             val count = pitch * format.height
                             if (pixels.size != count) pixels = ByteArray(count)
-                            buffers[0].duplicate().apply { clear(); get(pixels) }
+                            buffers[0].get(0, pixels)
                             // RV32 is BGRX on our little-endian desktop targets. Its fourth byte is not alpha.
-                            info = ImageInfo(format.width, format.height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+                            if (info?.width != format.width || info?.height != format.height) {
+                                info = ImageInfo(format.width, format.height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+                            }
                             // A paused song still gets one Canvas frame, then the decoder pauses.
                             if (revision.incrementAndGet() == 1L && !shouldPlay) syncPlayback()
+                            updates.trySend(Unit)
                         }
                     }
                 }, true))
                 nativePlayer.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
                     override fun playing(mediaPlayer: MediaPlayer) { paused = false; if (shouldPlay || revision.get() > 0) syncPlayback() }
                     override fun paused(mediaPlayer: MediaPlayer) { paused = true }
-                    override fun error(mediaPlayer: MediaPlayer) { failed = true }
+                    override fun error(mediaPlayer: MediaPlayer) = fail()
                 })
                 nativePlayer.controls().setRepeat(true)
                 if (!closed.get()) check(nativePlayer.media().play(url, ":no-audio", ":input-repeat=65535", ":network-caching=1000")) { "Canvas could not start" }
             } catch (failure: Exception) {
                 System.err.println("Canvas decoder unavailable (${failure.javaClass.simpleName})")
                 if (System.getenv("UTALOOM_DEBUG") != null) failure.printStackTrace()
-                failed = true
+                fail()
             }
         }
+    }
+
+    suspend fun awaitUpdate() = updates.receive()
+
+    private fun fail() {
+        failed = true
+        updates.trySend(Unit)
     }
 
     fun setPlaying(playing: Boolean) {
@@ -148,7 +159,7 @@ internal class CanvasVideoPlayer(private val url: String, playing: Boolean) : Au
         // VLC events may arrive during release. Never enqueue native calls after teardown starts.
         synchronized(worker) {
             if (!closed.get()) worker.execute {
-                if (!closed.get() && !failed) runCatching { player?.controls()?.setPause(!shouldPlay) }.onFailure { failed = true }
+                if (!closed.get() && !failed) runCatching { player?.controls()?.setPause(!shouldPlay) }.onFailure { fail() }
             }
         }
     }
@@ -160,9 +171,15 @@ internal class CanvasVideoPlayer(private val url: String, playing: Boolean) : Au
             val scale = maxOf(width / imageInfo.width, height / imageInfo.height)
             val w = imageInfo.width * scale
             val h = imageInfo.height * scale
-            Image.makeRaster(imageInfo, pixels, pitch).use { image ->
-                canvas.drawImageRect(image, Rect.makeXYWH((width - w) / 2, (height - h) / 2, w, h))
+            // The same frame can be redrawn by Compose during animations, resize and pause.
+            // Skia retains immutable pixels for recorded draws, so only replace them on a new frame.
+            val latest = revision.get()
+            if (drawnRevision != latest) {
+                image?.close()
+                image = Image.makeRaster(imageInfo, pixels, pitch)
+                drawnRevision = latest
             }
+            canvas.drawImageRect(checkNotNull(image), Rect.makeXYWH((width - w) / 2, (height - h) / 2, w, h))
         }
     }
 
@@ -171,8 +188,13 @@ internal class CanvasVideoPlayer(private val url: String, playing: Boolean) : Au
             if (!closed.compareAndSet(false, true)) return
             worker.execute {
                 try {
+                    synchronized(frameLock) {
+                        image?.close()
+                        image = null
+                        pixels = ByteArray(0)
+                        info = null
+                    }
                     try { player?.release() } finally { factory?.release() }
-                    synchronized(frameLock) { pixels = ByteArray(0); info = null }
                     released.complete(Unit)
                 } catch (failure: Exception) {
                     released.completeExceptionally(failure)

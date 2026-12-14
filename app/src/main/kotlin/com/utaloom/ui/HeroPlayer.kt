@@ -140,7 +140,7 @@ internal fun AndroidFullPlayer(onClose: () -> Unit, fullscreen: Boolean, onToggl
     var room by remember { mutableStateOf(false) }
     var share by remember { mutableStateOf(false) }
     val song = s.current
-    val canvas = rememberCanvasUrl(song, settings.playerBackgroundStyle == "canvas" && settings.spotifyCanvasEnabled && LocalCanvasActive.current && page == PlayerPage.NOW_PLAYING, settings.spotifySpDc)
+    val canvas = rememberCanvasUrl(song, settings.playerBackgroundStyle == "canvas" && settings.spotifyCanvasEnabled && LocalPlayerVisible.current && page == PlayerPage.NOW_PLAYING, settings.spotifySpDc)
     val toggle: (PlayerPage) -> Unit = { page = if (page == it) PlayerPage.NOW_PLAYING else it }
     val goSettings: (String) -> Unit = { category -> onClose(); Nav.go(Screen.SettingsPage(category)) }
 
@@ -368,7 +368,7 @@ private fun PlayerArtworkTheme(song: Song?, style: String, glass: Boolean, conte
 }
 
 @Composable
-private fun PlayerCover(song: Song?, canvas: String?, playing: Boolean, glass: Boolean, landscape: Boolean, modifier: Modifier, gestures: Modifier) {
+internal fun PlayerCover(song: Song?, canvas: String?, playing: Boolean, glass: Boolean, landscape: Boolean, modifier: Modifier, gestures: Modifier) {
     var ready by remember(song?.id, canvas) { mutableStateOf(false) }
     var failed by remember(song?.id, canvas) { mutableStateOf(false) }
     val shape = if (glass) glassShape(if (landscape) 26.dp else 22.dp) else RoundedCornerShape(8.dp)
@@ -388,10 +388,13 @@ private fun PlayerCover(song: Song?, canvas: String?, playing: Boolean, glass: B
             1f to Color.Transparent,
         ), blendMode = BlendMode.DstIn)
     } else Modifier)) {
-        val artwork = Modifier.semantics { contentDescription = "Now playing artwork" }
-        if (record) RecordPlaceholder(artwork.fillMaxSize())
-        else Thumb(song?.thumbnail, maxWidth, shape, artwork)
-        if (canvas != null && !failed && LocalCanvasActive.current) key(song?.id, canvas) {
+        val active = canvas != null && !failed && LocalPlayerVisible.current
+        if (!active || !ready) {
+            val artwork = Modifier.semantics { contentDescription = "Now playing artwork" }
+            if (record) RecordPlaceholder(artwork.fillMaxSize())
+            else Thumb(song?.thumbnail, maxWidth, shape, artwork)
+        }
+        if (active) key(song?.id, canvas) {
             CanvasVideo(canvas, playing, Modifier.fillMaxSize().graphicsLayer { alpha = if (ready) 1f else 0f }.semantics {
                 if (ready) contentDescription = "Spotify Canvas for ${song?.title.orEmpty()}"
             }, onReady = { ready = it }, onError = { failed = true; ready = false })
@@ -709,6 +712,7 @@ private fun PreviewSlot(page: PlayerPage, onOpen: () -> Unit) {
 
 @Composable
 private fun PlayerLyricPreview(onOpen: () -> Unit) {
+    if (!LocalPlayerVisible.current) return
     val s by Player.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
     val library by Stores.library.state.collectAsState()
@@ -721,7 +725,7 @@ private fun PlayerLyricPreview(onOpen: () -> Unit) {
     }
     val ly = lyrics?.takeIf { it.synced } ?: return
     val offset = library.lyricsOffsets[song.id]?.coerceIn(-9999, 9999) ?: 0L
-    val line = ly.lines.getOrNull(ly.currentIndex((lyricPlayhead(s) + offset).coerceAtLeast(0)))?.text?.takeIf { it.isNotBlank() } ?: return
+    val line = currentLyricText(ly, s, offset) ?: return
     val rtl = isRtlLyric(line)
     CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Open lyrics", role = SemanticRole.Button, onClick = onOpen)

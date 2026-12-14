@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.memory.MemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import com.utaloom.data.PlaylistImports
 import com.utaloom.data.Stores
@@ -57,7 +59,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal fun configureImageLoader() {
-    SingletonImageLoader.setSafe { ctx -> ImageLoader.Builder(ctx).components { add(KtorNetworkFetcherFactory()) }.build() }
+    SingletonImageLoader.setSafe { ctx ->
+        ImageLoader.Builder(ctx)
+            .components { add(KtorNetworkFetcherFactory()) }
+            .memoryCache { MemoryCache.Builder().maxSizeBytes(32L * 1024 * 1024).build() }
+            .decoderCoroutineContext(Dispatchers.Default.limitedParallelism(2))
+            .build()
+    }
 }
 
 /** Restore the shared YouTube session after the platform has initialized its data directory. */
@@ -163,7 +171,9 @@ fun UtaloomApp(
                         }, onDestination = { screen -> searchActive = false; Nav.root(screen) })
                     }
                     if (!fullscreen) browsingState.SaveableStateProvider("browse") {
-                        Column(Modifier.fillMaxSize()) {
+                        // Preserve scroll and navigation state, but don't paint a second screen under the player.
+                        val covered = showFullPlayer || narrowPanel
+                        Column(Modifier.fillMaxSize().drawWithContent { if (!covered) drawContent() }) {
                             Row(Modifier.weight(1f)) {
                                 if (rail) navigation()
                                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
@@ -187,7 +197,10 @@ fun UtaloomApp(
                                         .padding(top = if (glass) 14.dp else 8.dp, end = if (glass) 14.dp else 8.dp)
                                         .clip(if (glass) GlassGroupShape else RoundedCornerShape(20.dp))
                                         .background(if (glass) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLow)) {
-                                        if (panel == PlayerPage.QUEUE) QueuePanel(compact = true) else LyricsPanel()
+                                        if (panel == PlayerPage.QUEUE) QueuePanel(compact = true)
+                                        else CompositionLocalProvider(LocalPlayerVisible provides (LocalPlayerVisible.current && !covered)) {
+                                            LyricsPanel()
+                                        }
                                     }
                                 }
                             }

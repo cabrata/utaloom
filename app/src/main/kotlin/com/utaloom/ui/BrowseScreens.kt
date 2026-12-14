@@ -147,7 +147,7 @@ fun HomeScreen(preview: HomePage? = null) {
 
 @Composable
 internal fun QuickPicks(songs: List<Song>) {
-    val player = playerControls()
+    val playingId = currentSongId()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val groups = remember(songs) { songs.chunked(4) }
         val columns = (maxWidth / (338.dp * LocalDensity.current.fontScale)).toInt().coerceIn(1, groups.size.coerceAtLeast(1))
@@ -159,7 +159,7 @@ internal fun QuickPicks(songs: List<Song>) {
         HScrollRow(PaddingValues(horizontal = edge), Arrangement.spacedBy(8.dp)) {
             items(groups) { column ->
                 Column(Modifier.width(columnWidth)) {
-                    column.forEach { song -> SongRow(song, { Player.playRadio(song) }, playing = player.current?.id == song.id,
+                    column.forEach { song -> SongRow(song, { Player.playRadio(song) }, playing = playingId == song.id,
                         thumbnailSize = thumbnail) }
                 }
             }
@@ -463,7 +463,7 @@ fun AlbumScreen(id: String) {
     var refresh by remember(id) { mutableIntStateOf(0) }
     val result by load(id to refresh) { YouTube.album(id) }
     val page = result?.getOrNull()
-    val player by Player.state.collectAsState()
+    val playingId = currentSongId()
     val lib by Stores.library.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
     if (result == null) return Loading()
@@ -480,7 +480,7 @@ fun AlbumScreen(id: String) {
                     AccountSaveAction(a.browseId) { desired -> YouTube.likePlaylist(a.playlistId, desired) } })
         }
         if (songs.isEmpty()) item { Text(tr("No songs available with your current content settings."), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        itemsIndexed(songs) { i, song -> SongRow(song, { Player.playQueue(songs, i, a.title) }, index = i + 1, showThumb = false, playing = player.current?.id == song.id) }
+        itemsIndexed(songs) { i, song -> SongRow(song, { Player.playQueue(songs, i, a.title) }, index = i + 1, showThumb = false, playing = playingId == song.id) }
         carousel("Other versions", page.otherVersions.filterContent(settings))
     }
 }
@@ -648,7 +648,7 @@ fun PlaylistScreen(id: String) {
     var refresh by remember(id) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val lib by Stores.library.state.collectAsState()
-    val player by Player.state.collectAsState()
+    val playingId = currentSongId()
     val settings by Stores.settings.state.collectAsState()
     LaunchedEffect(id, refresh) {
         page = null; error = null
@@ -673,7 +673,7 @@ fun PlaylistScreen(id: String) {
                 onRadio = p.radioEndpoint?.let { ep -> ({ Player.startRadio(ep, p.title) }) })
         }
         if (shown.isEmpty()) item { Text(tr("No songs available with your current content settings."), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        itemsIndexed(shown) { i, song -> SongRow(song, { Player.playQueue(shown, i, p.title) }, index = i + 1, playing = player.current?.id == song.id) }
+        itemsIndexed(shown) { i, song -> SongRow(song, { Player.playQueue(shown, i, p.title) }, index = i + 1, playing = playingId == song.id) }
         error?.let { message -> item { Text(tr(message), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) } }
         if (cont != null) item {
             Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -762,7 +762,7 @@ fun ArtistScreen(id: String) {
     val a = result?.getOrNull()
     val lib by Stores.library.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
-    val player by Player.state.collectAsState()
+    val playingId = currentSongId()
     if (result == null) return Loading()
     if (a == null) return ErrorBox("Artist unavailable. Check your connection and retry.") { refresh++ }
     val songs = a.sections.flatMap { it.items }.filterIsInstance<SongItem>().filterContent(settings).distinctBy { it.id }.map { it.toSong() }
@@ -865,7 +865,7 @@ fun ArtistScreen(id: String) {
             if (shown.isNotEmpty() && shown.all { it is SongItem }) {
                 item { SectionTitle(section.title) { if (more != null) TextButton(more, Modifier.heightIn(min = 44.dp).pointerHoverIcon(PointerIcon.Hand)) { Text(tr("More")) } } }
                 val sectionSongs = shown.filterIsInstance<SongItem>().map { it.toSong() }
-                itemsIndexed(sectionSongs) { index, song -> SongRow(song, { Player.playQueue(sectionSongs, index, section.title) }, playing = player.current?.id == song.id) }
+                itemsIndexed(sectionSongs) { index, song -> SongRow(song, { Player.playQueue(sectionSongs, index, section.title) }, playing = playingId == song.id) }
             } else carousel(section.title, shown, more)
         }
         if (a.sections.isEmpty()) item { Text(tr("No releases available for this artist."), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }

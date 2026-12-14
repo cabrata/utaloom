@@ -6,6 +6,14 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -104,6 +112,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.structuralEqualityPolicy
@@ -157,6 +166,13 @@ internal fun playerControls(): PlayerState {
             live.copy(positionMs = 0L, positionSampledAtNanos = 0L, positionRevision = 0L)
         }
     }.value
+}
+
+/** Song lists only need to move their highlight when the playing track changes. */
+@Composable
+internal fun currentSongId(): String? {
+    val live by Player.state.collectAsState()
+    return remember { derivedStateOf { live.current?.id } }.value
 }
 
 /** Commit the seek on release. */
@@ -610,7 +626,7 @@ private fun MobileFullPlayer(onClose: () -> Unit, initialPage: PlayerPage, fulls
     val settings by Stores.settings.state.collectAsState()
     val guest = isGuest()
     var page by rememberSaveable(initialPage) { mutableStateOf(initialPage) }
-    val canvasUrl = rememberCanvasUrl(s.current, settings.spotifyCanvasEnabled && LocalCanvasActive.current && page == PlayerPage.NOW_PLAYING, settings.spotifySpDc)
+    val canvasUrl = rememberCanvasUrl(s.current, settings.spotifyCanvasEnabled && LocalPlayerVisible.current && page == PlayerPage.NOW_PLAYING, settings.spotifySpDc)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -689,7 +705,25 @@ fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
     saveQueue?.let { snapshot ->
         SaveQueueDialog(snapshot, s.queueTitle.orEmpty(), { saveQueue = null })
     }
-    LaunchedEffect(s.index) { if (s.index > 0) list.animateScrollToItem((s.index - 1).coerceAtLeast(0)) }
+    var source by remember(s.queue, guest) { mutableStateOf<Int?>(null) }
+    var pointerY by remember { mutableStateOf(0f) }
+    val destination by remember(list) {
+        derivedStateOf {
+            list.layoutInfo.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2f - pointerY) }?.index
+        }
+    }
+    LaunchedEffect(s.current) { if (s.index > 0 && source == null) list.animateScrollToItem(s.index - 1) }
+    val edgeSize = with(LocalDensity.current) { 56.dp.toPx() }
+    LaunchedEffect(source) {
+        if (source == null) return@LaunchedEffect
+        while (true) {
+            val height = list.layoutInfo.viewportEndOffset
+            val edge = minOf(height / 3f, edgeSize)
+            val delta = pointerY - pointerY.coerceIn(edge, height - edge)
+            if (delta != 0f) list.scrollBy(delta.coerceIn(-edge, edge) / 5f)
+            delay(16)
+        }
+    }
     Column(modifier.fillMaxSize()) {
         if (isUtaloomGlass) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
@@ -714,8 +748,24 @@ fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
         if (s.queue.isEmpty()) return@Column EmptyBox("Queue is empty", Icons.AutoMirrored.Filled.QueueMusic)
         VScrollColumn(state = list) {
             itemsIndexed(s.queue, key = { i, song -> "$i-${song.id}" }) { i, song ->
+                val pin = LocalPinnableContainer.current
+                if (source == i) androidx.compose.runtime.DisposableEffect(pin) {
+                    val handle = pin?.pin()
+                    onDispose { handle?.release() }
+                }
+                val accent = MaterialTheme.colorScheme.primary
                 SongRow(
                     song,
+                    inlineTrailing = true,
+                    modifier = Modifier.drawWithContent {
+                        drawContent()
+                        val from = source ?: return@drawWithContent
+                        if (i == from) drawRect(accent.copy(alpha = 0.14f))
+                        else if (i == destination) {
+                            val y = if (i < from) 1.dp.toPx() else size.height - 1.dp.toPx()
+                            drawLine(accent, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 2.dp.toPx())
+                        }
+                    },
                     onClick = { if (!guest) Player.skipTo(i) },
                     playing = i == s.index,
                     extraMenu = if (guest || !compact) null else ({ close ->
@@ -723,11 +773,35 @@ fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                         if (i < s.queue.lastIndex) MenuItem("Move down", Icons.Default.ArrowDownward) { Player.moveInQueue(i, i + 1); close() }
                         MenuItem("Remove from queue", Icons.Default.Close) { Player.removeFromQueue(i); close() }
                     }),
-                    trailing = if (guest || compact) null else ({
-                        Row {
-                            IconButton({ Player.moveInQueue(i, i - 1) }, enabled = i > 0) { Icon(Icons.Default.ArrowUpward, tr("Move up"), Modifier.size(18.dp)) }
-                            IconButton({ Player.moveInQueue(i, i + 1) }, enabled = i < s.queue.lastIndex) { Icon(Icons.Default.ArrowDownward, tr("Move down"), Modifier.size(18.dp)) }
-                            IconButton({ Player.removeFromQueue(i) }) { Icon(Icons.Default.Close, tr("Remove from queue"), Modifier.size(18.dp)) }
+                    trailing = if (guest) null else ({
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (s.queue.size > 1) Box(Modifier.size(44.dp).pointerHoverIcon(PointerIcon.Hand)
+                                .pointerInput(i, s.queue) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }
+                                            if (item != null) {
+                                                pointerY = item.offset + item.size / 2f
+                                                source = i
+                                            }
+                                        },
+                                        onDragCancel = { source = null },
+                                        onDragEnd = {
+                                            val to = destination
+                                            if (source == i && to != null && to != i && Player.state.value.queue == s.queue)
+                                                Player.moveInQueue(i, to)
+                                            source = null
+                                        },
+                                    ) { change, delta ->
+                                        change.consume()
+                                        pointerY += delta.y
+                                    }
+                                }, contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.DragHandle, tr("Drag to reorder"), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton({ Player.removeFromQueue(i) }, Modifier.size(44.dp)) {
+                                Icon(Icons.Default.DeleteOutline, tr("Remove from queue"), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }),
                 )
@@ -930,12 +1004,22 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                 }
             }
         } else {
-            val pos = (lyricPlayhead(s) + lyricOffset).coerceAtLeast(0)
+            val playhead = rememberLyricPlayhead(s)
+            val position = remember(playhead, lyricOffset) {
+                derivedStateOf { (playhead.value + lyricOffset).coerceAtLeast(0) }
+            }
             val items = remember(ly) { lyricItems(ly.lines) }
             // Focus = latest started line or gap. Background vocals never take focus, they light up with their line.
-            val current = items.indexOfLast { (it.line < 0 || !ly.lines[it.line].background) && it.startMs <= pos + 300 }
+            val current by remember(ly, position) {
+                derivedStateOf {
+                    val target = position.value + 300
+                    items.indexOfLast { (it.line < 0 || !ly.lines[it.line].background) && it.startMs <= target }
+                }
+            }
             // Like Android: lit only while being sung, so a finished line dims and duet lines can light together.
-            val sung = ly.activeLines(pos)
+            val sung by remember(ly, position) {
+                derivedStateOf(structuralEqualityPolicy()) { ly.activeLines(position.value) }
+            }
             val list = rememberLazyListState()
             val hover = remember { MutableInteractionSource() }
             val hovered by hover.collectIsHoveredAsState()
@@ -951,7 +1035,10 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                         if (item.line < 0) {
                             // Gap: dots only while it is playing, collapsed otherwise so lines don't jump around.
                             Box(Modifier.fillMaxWidth().animateContentSize().padding(horizontal = 16.dp)) {
-                                if (i == current && pos < item.endMs) InterludeDots((pos - item.startMs).toFloat() / (item.endMs - item.startMs), pos)
+                                if (i == current && position.value < item.endMs) {
+                                    val pos = position.value
+                                    InterludeDots((pos - item.startMs).toFloat() / (item.endMs - item.startMs), pos)
+                                }
                             }
                             return@itemsIndexed
                         }
@@ -961,7 +1048,8 @@ fun LyricsPanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                         val visible = !line.background || active || ly.mainOf(item.line) in sung
                         Box(Modifier.fillMaxWidth().animateContentSize()) {
                             if (visible) LyricRow(
-                                line, active, distance = if (current < 0) i + 1 else abs(i - current), pos = if (active) pos else 0L,
+                                line, active, distance = if (current < 0) i + 1 else abs(i - current),
+                                position = position,
                                 style = if (line.background) style.copy(fontSize = fontSize * 0.7f, lineHeight = fontSize * 0.9f, fontStyle = FontStyle.Italic) else style,
                                 sharp = hovered || compact,
                                 compact = compact,
@@ -1019,7 +1107,7 @@ private fun LyricRow(
     line: LyricLine,
     active: Boolean,
     distance: Int,
-    pos: Long,
+    position: State<Long>,
     style: TextStyle,
     sharp: Boolean,
     compact: Boolean,
@@ -1086,7 +1174,8 @@ private fun LyricRow(
                 val gap = with(LocalDensity.current) { (style.fontSize * 0.26f).toDp() }
                 CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        for (w in lyricWordGroups(line.text, line.words)) KaraokeWord(w, pos, style, color, rtl)
+                        val groups = remember(line) { lyricWordGroups(line.text, line.words) }
+                        for (w in groups) KaraokeWord(w, position, style, color, rtl)
                     }
                 }
             }
@@ -1115,8 +1204,14 @@ private fun LyricRow(
 
 /** A word fills left to right with a soft edge, lifts slightly as it is sung, and glows when held long. */
 @Composable
-private fun KaraokeWord(sylls: List<LyricWord>, pos: Long, style: TextStyle, color: Color, rtl: Boolean = false) {
-    val text = sylls.joinToString("") { it.text }
+private fun KaraokeWord(sylls: List<LyricWord>, position: State<Long>, style: TextStyle, color: Color, rtl: Boolean = false) {
+    val text = remember(sylls) { sylls.joinToString("") { it.text } }
+    val start = sylls.first().startMs
+    val dur = sylls.last().endMs - start
+    // A word only changes while filling or rising. Leave the rest of the line untouched.
+    val pos by remember(position, start, dur) {
+        derivedStateOf { position.value.coerceIn(start, start + dur.coerceAtLeast(250)) }
+    }
     var lit = 0f
     for (w in sylls) {
         val f = ((pos - w.startMs).toFloat() / (w.endMs - w.startMs).coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -1124,8 +1219,6 @@ private fun KaraokeWord(sylls: List<LyricWord>, pos: Long, style: TextStyle, col
         if (f < 1f) break
     }
     val p = lit / text.length.coerceAtLeast(1)
-    val start = sylls.first().startMs
-    val dur = sylls.last().endMs - start
     val rise = ((pos - start).toFloat() / dur.coerceAtLeast(250)).coerceIn(0f, 1f)
     val glow = if (dur > 1000 && p > 0f && p < 1f) sin(p * PI).toFloat() else 0f
     val dim = color.copy(alpha = 0.35f)

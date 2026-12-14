@@ -127,7 +127,9 @@ val distributionRoot = layout.buildDirectory.dir(
 compose.desktop {
     application {
         mainClass = "com.utaloom.MainKt"
-        jvmArgs += listOf("-Xmx768m", "-Dutaloom.version=$appVersion")
+        // Keep room for large libraries/imports without committing a large startup heap.
+        // Skiko's texture budget is per window and separate from the Java heap.
+        jvmArgs += listOf("-Xms32m", "-Xmx768m", "-Dskiko.gpu.resourceCacheLimit=96M", "-Dutaloom.version=$appVersion")
         // packageRelease* tasks run ProGuard to drop unused code (mainly the huge icons pack).
         buildTypes.release.proguard {
             configurationFiles.from(project.file("proguard-rules.pro"))

@@ -1,7 +1,11 @@
 package com.utaloom.platform
 
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.skia.Surface
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -53,10 +57,14 @@ class CanvasVideoTest {
         assumeTrue("VLC required", NativeLibs.discoverVlc() == null)
         val player = CanvasVideoPlayer(fixture().absolutePath, false)
         try {
-            await("paused first frame") { player.revision.get() > 0 || player.failed }
+            runBlocking { withTimeout(10_000) { player.awaitUpdate() } }
             assertFalse(player.failed)
             val first = player.revision.get()
-            Thread.sleep(250)
+            assertTrue(first > 0)
+            Surface.makeRasterN32Premul(320, 320).use { surface ->
+                repeat(10) { player.draw(surface.canvas, 240f + it, 320f) }
+            }
+            runBlocking { assertNull("No frame notifications while paused", withTimeoutOrNull(250) { player.awaitUpdate() }) }
             assertTrue("Paused start must hold its first frame", player.revision.get() == first)
             player.setPlaying(true)
             await("play after paused start") { player.revision.get() > first + 2 }
@@ -68,8 +76,10 @@ class CanvasVideoTest {
         assumeTrue("VLC required", NativeLibs.discoverVlc() == null)
         val missing = File("build/canvas-test/missing.mp4").absolutePath
         val bad = CanvasVideoPlayer(missing, true)
-        try { await("invalid video error") { bad.failed } }
-        finally { bad.close(); bad.released.get(10, TimeUnit.SECONDS) }
+        try {
+            runBlocking { withTimeout(10_000) { bad.awaitUpdate() } }
+            assertTrue("A failed decoder must wake the UI", bad.failed)
+        } finally { bad.close(); bad.released.get(10, TimeUnit.SECONDS) }
         repeat(3) {
             val cancelled = CanvasVideoPlayer(missing, true)
             cancelled.close()

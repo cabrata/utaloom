@@ -27,7 +27,7 @@ private fun hours(ms: Long) = String.format(Locale.getDefault(), "%.2f h", ms / 
 fun StatsScreen() {
     val library by Stores.library.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
-    val player by Player.state.collectAsState()
+    val playingId = currentSongId()
     var byTime by remember { mutableStateOf(true) }
     var confirmClear by remember { mutableStateOf(false) }
     val stats = remember(library, byTime) { listeningStats(library, byTime) }
@@ -56,7 +56,7 @@ fun StatsScreen() {
         item { SectionTitle("Top songs • all time") }
         if (topSongs.isEmpty()) item { Text(tr("Play music with history enabled to see your top songs."), Modifier.padding(24.dp)) }
         itemsIndexed(topSongs, key = { _, stat -> "stats-song-${stat.song.id}" }) { index, stat ->
-            SongRow(stat.song, { Player.playQueue(topSongs.map { it.song }, index, "Top songs") }, index = index + 1, playing = player.current?.id == stat.song.id,
+            SongRow(stat.song, { Player.playQueue(topSongs.map { it.song }, index, "Top songs") }, index = index + 1, playing = playingId == stat.song.id,
                 trailing = { Column { Text(hours(stat.listenedMs), style = MaterialTheme.typography.bodySmall); Text(tr("${stat.plays} plays"), style = MaterialTheme.typography.bodySmall) } })
         }
         item { SectionTitle("Top artists • all time") }

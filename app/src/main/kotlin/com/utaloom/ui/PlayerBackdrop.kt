@@ -1,7 +1,7 @@
 package com.utaloom.ui
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -10,9 +10,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Canvas
@@ -36,6 +40,7 @@ import kotlin.math.abs
 
 internal data class PlayerBackdrop(val url: String?, val seed: Color? = null, val image: ImageBitmap? = null)
 internal val LocalPlayerBackdrop = compositionLocalOf<PlayerBackdrop?> { null }
+internal val LocalPlayerVisible = compositionLocalOf { true }
 
 /** Blur a tiny copy once per track. The player and navigation can stretch it without filtering the whole screen. */
 private fun softenArtwork(source: ImageBitmap): ImageBitmap {
@@ -69,6 +74,8 @@ private fun softenArtwork(source: ImageBitmap): ImageBitmap {
 
 @Composable
 internal fun rememberPlayerBackdrop(url: String?, offline: Boolean): PlayerBackdrop {
+    val shared = LocalPlayerBackdrop.current
+    if (shared != null && shared.url == url) return shared
     val context = LocalPlatformContext.current
     val result by produceState(PlayerBackdrop(url), url, offline) {
         value = PlayerBackdrop(url)
@@ -88,6 +95,24 @@ internal fun PlayerBackdrop.draw(modifier: Modifier, opacity: Float) {
     image?.let {
         Image(it, contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop,
             alpha = opacity, filterQuality = FilterQuality.High)
+    }
+}
+
+/** Fade bitmap opacity directly. A layer alpha would allocate a full window surface for each sleeve. */
+@Composable
+internal fun FadingBackdrop(art: PlayerBackdrop?, modifier: Modifier, opacity: Float, durationMillis: Int) {
+    var previous by remember { mutableStateOf(art) }
+    val progress = remember(art) { Animatable(if (previous == art) 1f else 0f) }
+    LaunchedEffect(art) {
+        if (previous != art) {
+            progress.animateTo(1f, tween(durationMillis))
+            previous = art
+        }
+    }
+    Box(modifier) {
+        val fraction = progress.value
+        if (fraction < 1f) previous?.draw(Modifier.fillMaxSize(), opacity * (1f - fraction))
+        if (fraction > 0f) art?.draw(Modifier.fillMaxSize(), opacity * fraction)
     }
 }
 
@@ -116,9 +141,7 @@ internal fun GlassPlayerSurface(art: PlayerBackdrop, style: String, content: @Co
         Surface(Modifier.fillMaxSize(), color = tint, contentColor = playerColors.onSurface) {
             Box(Modifier.fillMaxSize()) {
                 if (!gradientOnly && style != "theme") {
-                    Crossfade(art, Modifier.matchParentSize(), tween(550), label = "Sleeve") {
-                        it.draw(Modifier.fillMaxSize(), 0.36f)
-                    }
+                    FadingBackdrop(art, Modifier.matchParentSize(), opacity = 0.36f, durationMillis = 550)
                 }
                 if (showArt) {
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(

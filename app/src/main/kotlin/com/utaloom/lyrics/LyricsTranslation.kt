@@ -22,7 +22,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 
 @Serializable
@@ -80,7 +79,7 @@ object LyricsTranslation {
         encodeDefaults = true
     }
 
-    private val memoryCache = ConcurrentHashMap<String, List<String?>>()
+    private val memoryCache = lyricMemoryCache<String, List<String?>>()
     private val _state = MutableStateFlow<TranslationState>(TranslationState.Idle)
     val state: StateFlow<TranslationState> = _state.asStateFlow()
 

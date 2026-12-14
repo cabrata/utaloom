@@ -52,6 +52,13 @@ internal fun transitionVolume(volume: Int, muted: Boolean, gain: Double, fractio
     return (volume.coerceIn(0, 100) * Math.cbrt(amplitude)).roundToInt()
 }
 
+internal fun movedQueueIndex(index: Int, from: Int, to: Int): Int = when {
+    index == from -> to
+    index in (from + 1)..to -> index - 1
+    index in to until from -> index + 1
+    else -> index
+}
+
 internal fun persistedQueueSnapshot(state: PlayerState, recommendations: Set<String> = emptySet(), originalOrder: List<Song>? = null): PersistedQueue {
     val indexed = state.queue.withIndex().filter { it.value.id !in recommendations || it.index == state.index }
     val current = indexed.indexOfFirst { it.index == state.index }.coerceAtLeast(0)
@@ -379,9 +386,9 @@ object Player {
     fun moveInQueue(from: Int, to: Int) = mutateQueue { q, i ->
         if (from !in q.indices || i !in q.indices) return@mutateQueue q to i
         val list = q.toMutableList()
-        val cur = list[i]
-        list.add(to.coerceIn(0, list.lastIndex), list.removeAt(from))
-        list to list.indexOf(cur)
+        val target = to.coerceIn(q.indices)
+        list.add(target, list.removeAt(from))
+        list to movedQueueIndex(i, from, target)
     }
 
     @Synchronized fun clearQueue() {

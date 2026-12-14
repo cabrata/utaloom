@@ -498,7 +498,7 @@ private fun AccountLibrary(modifier: Modifier, header: @Composable () -> Unit) {
 fun SongListScreen(title: String, kind: String) {
     val lib by Stores.library.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
-    val player by Player.state.collectAsState()
+    val playingId = currentSongId()
     var query by remember(kind) { mutableStateOf("") }
     var sort by remember(kind) { mutableStateOf("Original order") }
     var clear by remember { mutableStateOf(false) }
@@ -537,7 +537,7 @@ fun SongListScreen(title: String, kind: String) {
         if (kind == "history") item { TextButton({ clear = true }, Modifier.padding(horizontal = 24.dp), enabled = lib.history.isNotEmpty()) { Text(tr("Clear listening history")) } }
         item { LibrarySearch(query, { query = it }, sort, { sort = it }) }
         if (shown.isEmpty()) item { Text(tr(if (query.isBlank()) "No songs here yet." else "No songs match your search."), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        itemsIndexed(shown, key = { _, song -> song.id }) { i, song -> SongRow(song, { Player.playQueue(shown, i, title) }, playing = player.current?.id == song.id,
+        itemsIndexed(shown, key = { _, song -> song.id }) { i, song -> SongRow(song, { Player.playQueue(shown, i, title) }, playing = playingId == song.id,
             trailing = { if (kind == "top") Text(tr("${lib.playCounts[song.id] ?: 0} plays"), style = MaterialTheme.typography.bodySmall) }) }
     }
     if (clear) LibraryConfirm("Clear listening history?", "All locally recorded history, play counts and listening statistics will be removed. Liked songs and playlists are kept.", { clear = false }) {
@@ -549,7 +549,7 @@ fun SongListScreen(title: String, kind: String) {
 fun LocalPlaylistScreen(id: String) {
     val lib by Stores.library.state.collectAsState()
     val settings by Stores.settings.state.collectAsState()
-    val player by Player.state.collectAsState()
+    val playingId = currentSongId()
     val playlist = lib.playlists.firstOrNull { it.id == id }
     var query by remember(id) { mutableStateOf("") }
     var sort by remember(id) { mutableStateOf("Original order") }
@@ -629,7 +629,7 @@ fun LocalPlaylistScreen(id: String) {
             val reorder = query.isBlank() && sort == "Original order" && (!settings.hideExplicit || playlist.songs.none { it.explicit })
             itemsIndexed(shown, key = { _, song -> song.id }) { i, song ->
                 val original = if (reorder && shown.size != playlist.songs.size) playlist.songs.indexOfFirst { it.id == song.id } else i
-                SongRow(song, { Player.playQueue(shown, i, playlist.name) }, index = i + 1, playing = player.current?.id == song.id,
+                SongRow(song, { Player.playQueue(shown, i, playlist.name) }, index = i + 1, playing = playingId == song.id,
                     extraMenu = { close ->
                         if (compact && reorder) {
                             if (original > 0) MenuItem("Move up", Icons.Default.ArrowUpward) { Library.moveInPlaylist(id, original, original - 1); close() }

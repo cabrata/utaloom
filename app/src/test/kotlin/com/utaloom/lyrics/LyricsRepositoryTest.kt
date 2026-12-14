@@ -8,11 +8,13 @@ import com.utaloom.shared.Lyrics
 import com.utaloom.shared.plainLyrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -21,6 +23,41 @@ import org.junit.Test
 import java.nio.file.Files
 
 class LyricsRepositoryTest {
+    @Test
+    fun memoryCacheEvictsLeastRecentlyUsedSongs() {
+        val cache = lyricMemoryCache<Int, String>()
+        repeat(32) { cache[it] = "Song $it" }
+        assertEquals("Song 0", cache[0])
+        cache[32] = "New song"
+        assertEquals(32, cache.size)
+        assertNull(cache[1])
+        assertEquals("Song 0", cache[0])
+    }
+
+    @Test
+    fun cancellingAWaiterDoesNotDetachAnActiveLyricsRequest() = runBlocking {
+        val id = "pending-${System.nanoTime()}"
+        val providers = listOf("test")
+        val release = CompletableDeferred<Unit>()
+        val expected = plainLyrics("test", "One lookup")
+        val loading = async(start = CoroutineStart.UNDISPATCHED) {
+            LyricsRepository.cached(id, providers) { release.await(); expected }
+        }
+        fun joinLookup() = async(start = CoroutineStart.UNDISPATCHED) {
+            LyricsRepository.cached(id, providers) { error("Concurrent duplicate lookup") }
+        }
+        try {
+            joinLookup().cancelAndJoin()
+            val waiting = joinLookup()
+            release.complete(Unit)
+            assertEquals(expected, loading.await())
+            assertEquals(expected, waiting.await())
+        } finally {
+            release.complete(Unit)
+            LyricsRepository.invalidate(id)
+        }
+    }
+
     @Test
     fun invalidateKeepsVoidJvmApi() {
         assertEquals(Void.TYPE, LyricsRepository::class.java.getMethod("invalidate", String::class.java).returnType)

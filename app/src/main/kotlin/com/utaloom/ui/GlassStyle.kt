@@ -1,11 +1,8 @@
 package com.utaloom.ui
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -78,9 +75,7 @@ internal fun GlassChrome(
     Box(modifier.shadow(8.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.11f),
         spotColor = Color.Black.copy(alpha = 0.14f)).clip(shape).background(colors.surface)
         .border(0.75.dp, rim, shape)) {
-        Crossfade(artwork, modifier = Modifier.matchParentSize(), animationSpec = tween(480), label = "Glass artwork") { art ->
-            art?.draw(Modifier.fillMaxSize().blur(14.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded), 1f)
-        }
+        FadingBackdrop(artwork, Modifier.matchParentSize(), opacity = 1f, durationMillis = 480)
         Box(Modifier.matchParentSize().background(colors.surfaceContainer.copy(alpha = GlassScrimAlpha)).background(highlight))
         content()
     }

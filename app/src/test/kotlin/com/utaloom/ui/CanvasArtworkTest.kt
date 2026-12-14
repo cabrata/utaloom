@@ -3,6 +3,7 @@ package com.utaloom.ui
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,30 @@ import java.io.File
 
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class CanvasArtworkTest {
+    @Test
+    fun fullscreenShowsOnlyThePausedFrameAndRestoresArtworkWhileHidden() {
+        assumeTrue("VLC required", NativeLibs.discoverVlc() == null)
+        val song = Song("paused-cover", "Paused cover", listOf("Utaloom"))
+        val url = CanvasVideoTest.fixture().absolutePath
+        val visible = mutableStateOf(true)
+        Scene(480, 480) {
+            CompositionLocalProvider(LocalPlayerVisible provides visible.value) {
+                PlayerCover(song, url, playing = false, glass = true, landscape = true,
+                    modifier = Modifier.fillMaxSize(), gestures = Modifier)
+            }
+        }.use { ui ->
+            ui.await("Paused Canvas replaces the cover") {
+                ui.description("Spotify Canvas for Paused cover") != null && ui.description("Now playing artwork") == null
+            }
+            visible.value = false
+            ui.frame()
+            assertTrue(ui.description("Spotify Canvas for Paused cover") == null)
+            assertTrue(ui.description("Now playing artwork") != null)
+            visible.value = true
+            ui.await("Canvas resumes on restore") { ui.description("Spotify Canvas for Paused cover") != null }
+        }
+    }
+
     @Test
     fun videoRevealsAndTrackChangesAndErrorsRestoreArtwork() {
         assumeTrue("VLC required", NativeLibs.discoverVlc() == null)

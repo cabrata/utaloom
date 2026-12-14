@@ -273,10 +273,13 @@ fun VScrollBox(
     }
 }
 
+private val thumbnailDimensions = Regex("=w\\d+-h\\d+")
+private val thumbnailSize = Regex("=s\\d+")
+
 /** YouTube thumbnails come in many sizes; ask for a crisp square one. */
 fun hiRes(url: String?, size: Int = 544): String? = url
-    ?.replace(Regex("=w\\d+-h\\d+"), "=w$size-h$size")
-    ?.replace(Regex("=s\\d+"), "=s$size")
+    ?.replace(thumbnailDimensions, "=w$size-h$size")
+    ?.replace(thumbnailSize, "=s$size")
 
 @Composable
 fun Thumb(url: String?, size: Dp, shape: Shape = RoundedCornerShape(8.dp), modifier: Modifier = Modifier) {
@@ -287,10 +290,11 @@ fun Thumb(url: String?, size: Dp, shape: Shape = RoundedCornerShape(8.dp), modif
         val pixels = size.value * androidx.compose.ui.platform.LocalDensity.current.density
         val resolution = when {
             pixels > 544f -> 1080
-            pixels > 120f -> 544
+            pixels > 240f -> 544
+            pixels > 120f -> 240
             else -> 120
         }
-        if (url != null) AsyncImage(hiRes(url, resolution), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+        if (url != null) AsyncImage(remember(url, resolution) { hiRes(url, resolution) }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
             onSuccess = { loaded = true }, onError = { loaded = false })
     }
 }
@@ -386,6 +390,7 @@ fun SongRow(
     extraMenu: (@Composable (close: () -> Unit) -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     thumbnailSize: Dp? = null,
+    inlineTrailing: Boolean = false,
 ) {
     var menu by remember(song.id) { mutableStateOf(false) }
     val library by Stores.library.state.collectAsState()
@@ -457,9 +462,9 @@ fun SongRow(
                     Text(songRowSubtitle(song), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = if (artSize >= 58.dp || (glass && !compact)) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 }
-                if (compact && trailing != null) FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp)) { trailing() }
+                if (compact && !inlineTrailing && trailing != null) FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp)) { trailing() }
             }
-            if (!compact) trailing?.invoke()
+            if (!compact || inlineTrailing) trailing?.invoke()
             Box {
                 val menuInteraction = rememberControlInteraction()
                 IconButton({ menu = true }, Modifier.size(44.dp).desktopControl(menuInteraction, CircleShape), interactionSource = menuInteraction) {

@@ -34,8 +34,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 import kotlin.math.abs
+
+/** Keep recent songs hot without retaining an entire listening session in RAM. */
+internal fun <K, V> lyricMemoryCache(): MutableMap<K, V> =
+    Collections.synchronizedMap(object : LinkedHashMap<K, V>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>) = size > 32
+    })
 
 object LyricsRepository {
     /** Default provider order. */
@@ -46,8 +52,12 @@ object LyricsRepository {
         fun fresh(now: Long) = lyrics != null || now - createdAtNanos < 60_000_000_000L
     }
 
-    private val cache = ConcurrentHashMap<CacheKey, Cached>()
-    private val locks = ConcurrentHashMap<CacheKey, Mutex>()
+    private val cache = lyricMemoryCache<CacheKey, Cached>()
+    private class Lookup {
+        val mutex = Mutex()
+        var users = 0
+    }
+    private val pending = mutableMapOf<CacheKey, Lookup>()
     private val disk by lazy {
         runCatching { LyricsDiskCache(Paths.dir.resolve("lyrics-cache.json")) }
             .onFailure { System.err.println("Couldn't read lyrics cache: ${it.message}") }.getOrNull()
@@ -79,22 +89,29 @@ object LyricsRepository {
         currentCoroutineContext().ensureActive()
         val key = CacheKey(songId, providers.toList())
         cache[key]?.takeIf { it.fresh(clock()) }?.let { return it.lyrics }
-        val mutex = synchronized(locks) { locks.computeIfAbsent(key) { Mutex() } }
-        return mutex.withLock {
-            cache[key]?.takeIf { it.fresh(clock()) }?.let { return@withLock it.lyrics }
-            val persistent = if (LyricsDiskCache.validKey(songId, key.providers)) disk else null
-            val saved = persistent?.get(songId, key.providers)
-            if (offlineMode && saved == null) return@withLock null
-            val lyrics = saved ?: loader()
-            currentCoroutineContext().ensureActive()
-            synchronized(locks) {
-                // A Retry during this load must not restore the invalidated result.
-                if (locks[key] === mutex) {
-                    cache[key] = Cached(lyrics, clock())
-                    if (saved == null && lyrics != null) persistent?.put(songId, key.providers, lyrics)
+        val lookup = synchronized(pending) { pending.getOrPut(key, ::Lookup).also { it.users++ } }
+        try {
+            return lookup.mutex.withLock {
+                cache[key]?.takeIf { it.fresh(clock()) }?.let { return@withLock it.lyrics }
+                val persistent = if (LyricsDiskCache.validKey(songId, key.providers)) disk else null
+                val saved = persistent?.get(songId, key.providers)
+                if (offlineMode && saved == null) return@withLock null
+                val lyrics = saved ?: loader()
+                currentCoroutineContext().ensureActive()
+                synchronized(pending) {
+                    // A Retry during this load must not restore the invalidated result.
+                    if (pending[key] === lookup) {
+                        cache[key] = Cached(lyrics, clock())
+                        if (saved == null && lyrics != null) persistent?.put(songId, key.providers, lyrics)
+                    }
                 }
+                lyrics
             }
-            lyrics
+        } finally {
+            // Count waiters too, including callers cancelled before they acquire the mutex.
+            synchronized(pending) {
+                if (--lookup.users == 0) pending.remove(key, lookup)
+            }
         }
     }
 
@@ -147,9 +164,9 @@ object LyricsRepository {
     }
 
     fun invalidate(id: String) {
-        synchronized(locks) {
+        synchronized(pending) {
             cache.keys.removeIf { it.songId == id }
-            locks.keys.removeIf { it.songId == id }
+            pending.keys.removeIf { it.songId == id }
             disk?.invalidate(id)
         }
     }

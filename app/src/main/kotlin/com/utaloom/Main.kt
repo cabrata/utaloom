@@ -23,8 +23,10 @@ import com.utaloom.ui.UtaloomApp
 import com.utaloom.ui.applySession
 import com.utaloom.ui.MiniPlayer
 import com.utaloom.ui.DynamicIslandDesktop
-import com.utaloom.ui.LocalCanvasActive
+import com.utaloom.ui.LocalPlayerBackdrop
+import com.utaloom.ui.LocalPlayerVisible
 import com.utaloom.ui.playerControls
+import com.utaloom.ui.rememberPlayerBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.swing.Swing
@@ -99,6 +101,8 @@ internal fun runApp(exitProcessOnExit: Boolean) {
             windowState.placement = target
         }
         val player = playerControls()
+        // Decode, sample and soften a track's artwork once, even with multiple windows open.
+        val artwork = rememberPlayerBackdrop(player.current?.thumbnail, settings.offlineMode)
         val icon = painterResource("icon.png")
         val trayState = rememberTrayState()
         val importing by PlaylistImports.progress.collectAsState()
@@ -242,7 +246,10 @@ internal fun runApp(exitProcessOnExit: Boolean) {
                 }
                 if (request == transition && !fullscreen) windowed = null
             }
-            CompositionLocalProvider(LocalCanvasActive provides (visible && !windowState.isMinimized)) {
+            CompositionLocalProvider(
+                LocalPlayerVisible provides (visible && !windowState.isMinimized),
+                LocalPlayerBackdrop provides artwork,
+            ) {
                 UtaloomApp(vlcError, fullscreen, ::setFullscreen)
             }
         }
@@ -256,15 +263,22 @@ internal fun runApp(exitProcessOnExit: Boolean) {
             onKeyEvent = ::shortcut,
         ) {
             window.minimumSize = java.awt.Dimension(340, 310)
-            MiniPlayer(::showMain)
+            if (!fullscreen) CompositionLocalProvider(LocalPlayerBackdrop provides artwork) {
+                MiniPlayer(::showMain)
+            }
         }
-        if (settings.dynamicIslandEnabled && islandVisible) DynamicIslandDesktop(
-            visible = !fullscreen,
-            icon = icon,
-            settings = settings,
-            onShowMain = ::showMain,
-            onClose = DesktopWindows::closeIsland,
-        )
+        if (settings.dynamicIslandEnabled && islandVisible) CompositionLocalProvider(
+            LocalPlayerVisible provides !fullscreen,
+            LocalPlayerBackdrop provides artwork,
+        ) {
+            DynamicIslandDesktop(
+                visible = !fullscreen,
+                icon = icon,
+                settings = settings,
+                onShowMain = ::showMain,
+                onClose = DesktopWindows::closeIsland,
+            )
+        }
     }
 }
 

@@ -27,7 +27,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -40,8 +39,6 @@ import com.utaloom.canvas.SpotifyCanvasClient
 import com.utaloom.data.Song
 import com.utaloom.data.Stores
 import com.utaloom.platform.CanvasVideo
-
-internal val LocalCanvasActive = staticCompositionLocalOf { true }
 
 @Composable
 internal fun rememberCanvasUrl(song: Song?, enabled: Boolean, spDc: String?): String? {
@@ -75,13 +72,13 @@ internal fun CanvasArtwork(
 ) {
     var failed by remember(song?.id, url) { mutableStateOf(false) }
     var ready by remember(song?.id, url) { mutableStateOf(false) }
-    val active = url != null && !failed && LocalCanvasActive.current
+    val active = url != null && !failed && LocalPlayerVisible.current
     val shown = active && ready
     val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(350), label = "Canvas reveal")
     val shownCallback by rememberUpdatedState(onShown)
     LaunchedEffect(shown) { shownCallback(shown) }
     Box(modifier) {
-        if (active && url != null) key(song?.id, url) {
+        if (active) key(song?.id, url) {
             val fade = MaterialTheme.colorScheme.background.let { listOf(Color.Transparent, it.copy(alpha = 0.7f), it) }
             Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }.semantics {
                 if (shown) contentDescription = "Spotify Canvas for ${song?.title.orEmpty()}"

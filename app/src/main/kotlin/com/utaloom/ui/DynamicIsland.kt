@@ -53,6 +53,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -67,16 +68,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import coil3.SingletonImageLoader
-import coil3.compose.LocalPlatformContext
-import coil3.request.ImageRequest
 import com.utaloom.data.Library
 import com.utaloom.data.Settings
 import com.utaloom.data.Song
 import com.utaloom.data.Stores
 import com.utaloom.lyrics.LyricsRepository
 import com.utaloom.platform.IslandFrames
-import com.utaloom.platform.artworkBitmap
 import com.utaloom.playback.Downloads
 import com.utaloom.playback.Player
 import com.utaloom.playback.PlayerState
@@ -166,19 +163,9 @@ internal fun DynamicIsland(
     val gripAlpha by animateFloatAsState(if (dragging) 0.75f else if (hovered) 0.48f else 0.23f,
         tween(155), label = "islandGrip")
     // Sample vibrant accent color from album art (Windhawk Auto Accent + Bloom)
-    val ctx = LocalPlatformContext.current
-    var rawAccent by remember { mutableStateOf<Color?>(null) }
-    LaunchedEffect(song?.thumbnail, settings.dynamicColor) {
-        val url = song?.thumbnail
-        rawAccent = if (!settings.dynamicColor || url == null) null else withContext(Dispatchers.IO) {
-            runCatching {
-                val img = SingletonImageLoader.get(ctx).execute(ImageRequest.Builder(ctx).data(hiRes(url, 120)).build()).image
-                img?.let(::artworkBitmap)?.let(::extractSeed)
-            }.getOrNull()
-        }
-    }
+    val rawAccent = if (settings.dynamicColor) rememberPlayerBackdrop(song?.thumbnail, settings.offlineMode).seed else null
     val accent by animateColorAsState(islandAccentForSeed(rawAccent), tween(450, easing = FastOutSlowInEasing), label = "islandAccent")
-    val playing = status == IslandPlaybackStatus.PLAYING
+    val playing = LocalPlayerVisible.current && status == IslandPlaybackStatus.PLAYING
     // Breathing glow: gentle ping-pong instead of a flat binary value
     val glow = remember { Animatable(0.35f) }
     LaunchedEffect(playing) {
@@ -211,10 +198,10 @@ internal fun DynamicIsland(
             artDrop.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 300f))
         }
     }
-    // Equalizer bars run continuously (no Reverse snap-back)
-    val barPhase = rememberInfiniteTransition(label = "equalizer").animateFloat(
+    // Read the animation during drawing so it doesn't recompose the island's controls and lyrics.
+    val barPhase = if (playing) rememberInfiniteTransition(label = "equalizer").animateFloat(
         0f, 1f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "barPhase",
-    )
+    ) else null
     val statusText = when (status) {
         IslandPlaybackStatus.EMPTY -> "Nothing playing"
         IslandPlaybackStatus.BUFFERING -> "Buffering"
@@ -255,7 +242,7 @@ internal fun DynamicIsland(
                 .drawBehind {
                     // Windhawk material: radial top accent bloom + downward depth + moving specular sheen
                     val radius = corner.toPx()
-                    val highlight = glassHighlight(if (playing) barPhase.value else 0.5f)
+                    val highlight = glassHighlight(barPhase?.value ?: 0.5f)
                     drawRoundRect(
                         brush = Brush.radialGradient(
                             colors = listOf(accent.copy(alpha = 0.24f * glow.value), Color.Transparent),
@@ -270,17 +257,6 @@ internal fun DynamicIsland(
                     )
                 }
                 .hoverable(interaction)
-                .border(
-                    1.dp,
-                    Brush.linearGradient(
-                        listOf(
-                            accent.copy(alpha = 0.42f * glow.value + 0.18f),
-                            Color(0x1FFFFFFF),
-                            accent.copy(alpha = 0.28f * glow.value + 0.12f),
-                        ),
-                    ),
-                    shape,
-                )
                 .drawWithContent {
                     drawContent()
                     // soft top specular rim when playing
@@ -289,6 +265,18 @@ internal fun DynamicIsland(
                         brush = Brush.linearGradient(listOf(accent.copy(alpha = 0.16f), Color(0x05FFFFFF))),
                         cornerRadius = CornerRadius(radius),
                         alpha = glow.value * 0.55f,
+                    )
+                    val stroke = 1.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.linearGradient(listOf(
+                            accent.copy(alpha = 0.42f * glow.value + 0.18f),
+                            Color(0x1FFFFFFF),
+                            accent.copy(alpha = 0.28f * glow.value + 0.12f),
+                        )),
+                        topLeft = Offset(stroke / 2, stroke / 2),
+                        size = Size(size.width - stroke, size.height - stroke),
+                        cornerRadius = CornerRadius(radius - stroke / 2),
+                        style = Stroke(stroke),
                     )
                 }
                 .semantics { contentDescription = "Dynamic Island. $description"; role = Role.Button }
@@ -318,12 +306,12 @@ internal fun DynamicIsland(
                     },
                     label = "islandContent",
                 ) { targetExpanded ->
+                    if (!LocalPlayerVisible.current) return@AnimatedContent
                     val size = frames.bounds(targetExpanded)
-                    val phase = if (playing) barPhase.value else 0f
                     // Reveal the full-size content via the outer clip rather than reflowing it every frame.
                     Box(Modifier.wrapContentSize(Alignment.TopCenter, unbounded = true).size(size.width.dp, size.height.dp)) {
-                        if (targetExpanded) ExpandedIsland(state, statusText, library.liked.any { it.id == song?.id }, guest, settings, downloads.values.toList(), onShowMain, onClose, phase, accent, artDrop.value)
-                        else CompactIsland(state, statusText, settings.dynamicIslandLyrics, settings.lyricsProviders, settings.dynamicIslandDownloads, downloads.values.toList(), phase, accent, artDrop.value)
+                        if (targetExpanded) ExpandedIsland(state, statusText, library.liked.any { it.id == song?.id }, guest, settings, downloads.values.toList(), onShowMain, onClose, barPhase, accent, artDrop.value)
+                        else CompactIsland(state, statusText, settings.dynamicIslandLyrics, settings.lyricsProviders, settings.dynamicIslandDownloads, downloads.values.toList(), barPhase, accent, artDrop.value)
                     }
                 }
                 Box(
@@ -359,16 +347,17 @@ private fun CompactIsland(
     lyricsProviders: List<String>,
     showDownloads: Boolean,
     downloads: List<com.utaloom.playback.ActiveDownload>,
-    phase: Float,
+    phase: State<Float>?,
     accent: Color,
     artDrop: Float,
 ) {
     val song = state.current
     val lyricState = rememberIslandLyrics(song, showLyrics, lyricsProviders)
     val library by Stores.library.state.collectAsState()
-    val lyricPosition = (lyricPlayhead(state) + (library.lyricsOffsets[song?.id] ?: 0)).coerceAtLeast(0)
-    val lyricLine = (lyricState as? IslandLyrics.Ready)?.lyrics?.currentLine(lyricPosition)
     val download = downloads.firstOrNull().takeIf { showDownloads }
+    val lyricLine = if (download == null && lyricState is IslandLyrics.Ready) {
+        currentLyricText(lyricState.lyrics, state, library.lyricsOffsets[song?.id] ?: 0)
+    } else null
     val titleText = download?.title ?: song?.title ?: "Utaloom"
     val subtitle = when {
         download != null -> "Downloading ${download.title}"
@@ -460,14 +449,13 @@ private fun ExpandedIsland(
     downloads: List<com.utaloom.playback.ActiveDownload>,
     onShowMain: () -> Unit,
     onClose: () -> Unit,
-    phase: Float,
+    phase: State<Float>?,
     accent: Color,
     artDrop: Float,
 ) {
     val song = state.current
     val lyricState = rememberIslandLyrics(song, settings.dynamicIslandLyrics, settings.lyricsProviders)
     val library by Stores.library.state.collectAsState()
-    val lyricPosition = (lyricPlayhead(state) + (library.lyricsOffsets[song?.id] ?: 0)).coerceAtLeast(0)
     val subText = when {
         guest -> "${song?.artistText ?: statusText} · Host controls playback"
         song == null || state.error != null -> statusText
@@ -605,9 +593,15 @@ private fun ExpandedIsland(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f)) { IslandLyricsPane(lyricState, song, lyricPosition, accent) }
+                Box(Modifier.weight(1f)) {
+                    val position = if (lyricState is IslandLyrics.Ready) {
+                        (rememberLyricPlayhead(state).value + (library.lyricsOffsets[song?.id] ?: 0)).coerceAtLeast(0)
+                    } else 0L
+                    IslandLyricsPane(lyricState, song, position, accent)
+                }
                 if (settings.dynamicIslandQueue) {
-                    val upcoming = state.queue.drop(state.index + 1).take(2)
+                    val start = (state.index + 1).coerceIn(0, state.queue.size)
+                    val upcoming = state.queue.subList(start, minOf(start + 2, state.queue.size))
                     if (upcoming.isNotEmpty()) {
                         HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color(0x22FFFFFF))
                         Text(tr("Up next"), color = Color(0x80FFFFFF), style = MaterialTheme.typography.labelSmall)
@@ -649,7 +643,8 @@ private fun QueueRow(song: Song, enabled: Boolean, accent: Color, onClick: () ->
 @Composable
 private fun IslandLyricsPane(lyricState: IslandLyrics, song: Song?, positionMs: Long, accent: Color) {
     val lyrics = (lyricState as? IslandLyrics.Ready)?.lyrics
-    val index = lyrics?.let { currentLineIndex(it.lines, positionMs, it.synced) } ?: -1
+    val lines = remember(lyrics) { lyrics?.lines?.filterNot { it.background }.orEmpty() }
+    val index = currentLineIndex(lines, positionMs)
     val scrollIndex by animateFloatAsState(
         if (index < 0) 0f else index.toFloat(),
         spring(dampingRatio = 0.84f, stiffness = 360f),
@@ -663,9 +658,8 @@ private fun IslandLyricsPane(lyricState: IslandLyrics, song: Song?, positionMs: 
             lyricState is IslandLyrics.Failed -> Text(tr("Lyrics unavailable"), color = Color(0xFF9B9BA5), style = MaterialTheme.typography.bodyMedium)
             lyricState is IslandLyrics.Hidden -> Text(tr("Lyrics hidden in settings"), color = Color(0xFF9B9BA5), style = MaterialTheme.typography.bodyMedium)
             lyrics != null -> {
-                val lines = lyrics.lines.filter { !it.background }
                 val centerIdx = if (index >= 0) index else 0
-                val visible = neighboringLines(lines, centerIdx, radius = 1)
+                val visible = remember(lines, centerIdx) { neighboringLines(lines, centerIdx, radius = 1) }
                 Box(Modifier.fillMaxWidth().graphicsLayer { translationY = -((scrollIndex - centerIdx).coerceIn(-1f, 1f) * 10f) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         visible.forEach { (origIndex, line) ->
@@ -709,11 +703,6 @@ private sealed interface IslandLyrics {
     data class Ready(val lyrics: Lyrics) : IslandLyrics
 }
 
-internal fun Lyrics.currentLine(positionMs: Long): String? {
-    if (!synced) return null
-    return lines.getOrNull(currentIndex(positionMs))?.text?.trim()?.takeIf(String::isNotEmpty)
-}
-
 @Composable
 private fun rememberIslandLyrics(song: Song?, enabled: Boolean, providers: List<String> = Stores.settings.value.lyricsProviders): IslandLyrics {
     val settings by Stores.settings.state.collectAsState()
@@ -737,19 +726,20 @@ private fun rememberIslandLyrics(song: Song?, enabled: Boolean, providers: List<
 
 
 @Composable
-private fun Equalizer(phase: Float, accent: Color, playing: Boolean = true) {
+private fun Equalizer(phase: State<Float>?, accent: Color, playing: Boolean = true) {
     val activeMix by animateFloatAsState(if (playing) 1f else 0f, tween(280, easing = FastOutSlowInEasing), label = "eqMix")
+    val values = remember { floatArrayOf(0.32f, 0.78f, 0.52f, 1f, 0.62f, 0.84f, 0.34f) }
     Canvas(Modifier.size(24.dp, 20.dp).semantics { contentDescription = if (playing) "Playing" else "Paused" }) {
-        val count = 7
+        val count = values.size
         val gap = 2.dp.toPx()
         val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(1.5f)
         val centerY = size.height * 0.5f
         val maxH = size.height * 0.88f
-        val values = floatArrayOf(0.32f, 0.78f, 0.52f, 1f, 0.62f, 0.84f, 0.34f)
+        val progress = phase?.value ?: 0f
         values.forEachIndexed { idx, base ->
             // Continuous multi-harmonic wave per bar, center-symmetric like iOS & Windhawk DrawWaveform
-            val w1 = 0.5f - 0.5f * kotlin.math.cos(2f * PI.toFloat() * (phase + idx * 0.21f))
-            val w2 = 0.5f + 0.5f * kotlin.math.sin(2f * PI.toFloat() * (phase * 2f - idx * 0.33f))
+            val w1 = 0.5f - 0.5f * kotlin.math.cos(2f * PI.toFloat() * (progress + idx * 0.21f))
+            val w2 = 0.5f + 0.5f * kotlin.math.sin(2f * PI.toFloat() * (progress * 2f - idx * 0.33f))
             val amp = (0.35f * base + 0.45f * w1 + 0.20f * w2).coerceIn(0.08f, 1f)
             val h = (barW + (maxH - barW) * amp * activeMix).coerceAtLeast(barW)
             val x = idx * (barW + gap)
