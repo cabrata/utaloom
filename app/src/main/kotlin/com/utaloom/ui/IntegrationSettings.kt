@@ -11,6 +11,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.utaloom.data.Stores
+import com.utaloom.platform.DEFAULT_DISCORD_APPLICATION_ID
 import com.utaloom.platform.DiscordPresence
 import com.utaloom.platform.Scrobbling
 import com.utaloom.platform.integrationCredentialValid
@@ -215,7 +216,8 @@ fun IntegrationSettings() {
         OutlinedTextField(
             value = s.discordApplicationId,
             onValueChange = { id -> Stores.settings.update { it.copy(discordApplicationId = id.trim()) } },
-            label = { Text("Discord Application ID") },
+            label = { Text("Discord Application ID (optional)") },
+            placeholder = { Text(DEFAULT_DISCORD_APPLICATION_ID) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
         )

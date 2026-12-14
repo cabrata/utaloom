@@ -75,6 +75,13 @@ class IntegrationBehaviorTest {
         assertTrue("Contains album", playingPayload.contains("Best Album"))
         assertTrue("Contains command SET_ACTIVITY", playingPayload.contains(""""cmd":"SET_ACTIVITY""""))
 
+        assertTrue(playingPayload.contains("https://github.com/cabrata/utaloom/releases"))
+        assertFalse(playingPayload.contains("music.youtube.com"))
+        val track = song.copy(id = "dQw4w9WgXcQ")
+        val trackPayload = discordActivityPayload("app_1", track, playingState, epochNow = 1000)
+        assertTrue(trackPayload.contains("https://music.youtube.com/watch?v=${track.id}"))
+        assertTrue(trackPayload.contains("Get Utaloom"))
+
         // Frame encoding and parsing round-trip
         val encoded = encodeDiscordFrame(DiscordOpcode.FRAME, playingPayload)
         assertEquals(DiscordOpcode.FRAME.code, encoded.order(ByteOrder.LITTLE_ENDIAN).getInt(0))
