@@ -393,6 +393,82 @@ class AndroidParityUiTest {
         }
     }
 
+    private fun withDragQueue(style: String, test: (Scene, List<Song>) -> Unit) {
+        assumeTrue("Queue fixture needs an uninitialized engine", !Player.available)
+        val settings = Stores.settings.value
+        val persisted = Stores.queue.value
+        val previous = Player.state.value
+        val songs = List(24) { Song("drag-$it", "Track $it", listOf("Fixture artist")) }
+            .toMutableList().apply { this[2] = first() }
+        try {
+            Stores.settings.update { Settings(appStyle = style, offlineMode = true, persistentQueue = false) }
+            Player.playQueue(songs, play = false)
+            Scene(420, 490) { QueuePanel(compact = true) }.use { ui ->
+                ui.frame(30)
+                test(ui, songs)
+            }
+        } finally {
+            Player.stop()
+            if (previous.queue.isNotEmpty()) Player.playQueue(previous.queue, previous.index, previous.queueTitle, play = false)
+            Stores.queue.update { persisted }
+            Stores.settings.update { settings }
+        }
+    }
+
+    @Test
+    fun queueDragPreviewsTheMoveAndKeepsThePlayingOccurrence() = withDragQueue("material") { ui, songs ->
+        val handle = ui.dragHandle("Track 0")
+        val step = ui.control("Track 1").boundsInRoot.center.y - handle.y
+        val at = handle + Offset(0f, step * 3.25f)
+        ui.dragTo(handle, at)
+        ui.frame(24)
+        // The first of two identical tracks travels with the pointer, not its old slot.
+        assertEquals(at.y, ui.requireText("Now playing").boundsInRoot.center.y, 3f)
+        assertEquals(handle.y, ui.control("Track 1").boundsInRoot.center.y, 1f)
+        assertEquals(songs, Player.state.value.queue)
+        assertEquals(0, Player.state.value.index)
+        ui.capture("queue-drag-preview")
+        ui.pointer(PointerEventType.Release, at, false)
+        ui.frame(32)
+        assertEquals(songs.toMutableList().apply { add(3, removeAt(0)) }, Player.state.value.queue)
+        assertEquals(3, Player.state.value.index)
+        assertEquals(handle.y + step * 3, ui.requireText("Now playing").boundsInRoot.center.y, 1f)
+        ui.capture("queue-drag-dropped")
+    }
+
+    @Test
+    fun queueDragScrollsWhileHeldAtTheEdge() = withDragQueue("glass") { ui, songs ->
+        val handle = ui.dragHandle("Track 1")
+        val edge = handle.copy(y = 470f)
+        ui.dragTo(handle, edge)
+        ui.frame(60)
+        ui.capture("queue-drag-edge")
+        assertEquals(songs, Player.state.value.queue)
+        assertTrue(ui.requireText("Track 1").boundsInRoot.center.y > 435f)
+        ui.pointer(PointerEventType.Release, edge, false)
+        ui.frame(32)
+        val after = Player.state.value
+        val dropped = after.queue.indexOf(songs[1])
+        assertTrue("Should scroll past the initial viewport, got $dropped", dropped > 7)
+        assertEquals(songs.toMutableList().apply { add(dropped, removeAt(1)) }, after.queue)
+        assertEquals(0, after.index)
+    }
+
+    @Test
+    fun queueDragDiscardsPreviewIfTheQueueChanges() = withDragQueue("material") { ui, songs ->
+        val handle = ui.dragHandle("Track 4")
+        val target = ui.dragHandle("Track 1")
+        ui.dragTo(handle, target)
+        ui.frame(24)
+        assertEquals(target.y, ui.control("Track 4").boundsInRoot.center.y, 3f)
+        Player.removeFromQueue(3)
+        ui.frame(12)
+        ui.pointer(PointerEventType.Release, target, false)
+        ui.frame(24)
+        assertEquals(songs.toMutableList().apply { removeAt(3) }, Player.state.value.queue)
+        assertEquals(handle.y, ui.control("Track 5").boundsInRoot.center.y, 1f)
+    }
+
     @Test
     fun queueSaveRejectsBlankThenSavesTrimmedNameAndDisplayedOrderWithoutPlayback() {
         assumeTrue("Queue fixture needs an uninitialized engine", !Player.available)
@@ -974,6 +1050,11 @@ class AndroidParityUiTest {
             node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { it.text } +
                 node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }
         fun find(label: String): SemanticsNode? = nodes().filter { label in labels(it) }.minByOrNull { descendants(it).size }
+        fun dragHandle(title: String): Offset {
+            val row = control(title)
+            val unmerged = owners.flatMap { descendants(it.unmergedRootSemanticsNode) }.first { it.id == row.id }
+            return descendants(unmerged).first { "Drag to reorder" in labels(it) }.boundsInRoot.center
+        }
         fun requireText(label: String) = checkNotNull(find(label)) { "Missing '$label'. Present: ${nodes().flatMap(::labels)}" }
         fun control(label: String): SemanticsNode = checkNotNull(nodes().filter { node ->
             node.config.contains(SemanticsActions.OnClick) && descendants(node).any { label in labels(it) }
@@ -987,9 +1068,14 @@ class AndroidParityUiTest {
                 "'$label' outside ${width}x$height: $bounds"
             }
         }
-        private fun pointer(event: PointerEventType, at: Offset, pressed: Boolean) {
+        fun pointer(event: PointerEventType, at: Offset, pressed: Boolean) {
             scene.sendPointerEvent(event, at, timeMillis = time / 1_000_000, type = PointerType.Mouse, buttons = PointerButtons(isPrimaryPressed = pressed))
             frame(2)
+        }
+        fun dragTo(from: Offset, to: Offset) {
+            hoverAt(from)
+            pointer(PointerEventType.Press, from, true)
+            for (i in 1..16) pointer(PointerEventType.Move, from + (to - from) * (i / 16f), true)
         }
         fun hover(label: String) = hoverAt(control(label).boundsInRoot.center)
         fun hoverAt(at: Offset) = pointer(PointerEventType.Move, at, false)

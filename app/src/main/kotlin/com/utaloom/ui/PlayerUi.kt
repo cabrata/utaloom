@@ -7,13 +7,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -117,6 +114,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -126,6 +124,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import com.utaloom.shared.LyricWord
@@ -144,14 +143,20 @@ import com.utaloom.playback.Downloads
 import com.utaloom.playback.Player
 import com.utaloom.playback.PlayerState
 import com.utaloom.playback.RepeatMode
+import com.utaloom.playback.movedQueueIndex
 import com.utaloom.playback.normalizationLevel
 import com.utaloom.shared.Lyrics
 import com.utaloom.together.ListenTogether
 import com.utaloom.together.Role
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import sh.calvin.reorderable.DragGestureDetector
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 /** True when Listen Together makes us a guest: transport controls are host-only. */
 @Composable
@@ -695,34 +700,61 @@ fun FullPlayer(
     AndroidFullPlayer(onClose, fullscreen, onToggleFullscreen, compact, page)
 }
 
+// The player keeps its order until drop. Invert the move to look up a displayed row
+// without copying the whole queue for every slot the pointer crosses.
+private data class QueueMove(val from: Int, val to: Int) {
+    fun originalIndex(slot: Int) = movedQueueIndex(slot, to, from)
+}
+
+private class QueueOrder(queue: List<Song>) {
+    // Each occurrence has its own key, even if the exact same song is queued twice.
+    var rows by mutableStateOf(queue.withIndex().toList())
+        private set
+    var preview by mutableStateOf<QueueMove?>(null)
+        private set
+
+    fun move(from: Int, to: Int) {
+        preview = QueueMove(preview?.from ?: from, to)
+    }
+
+    fun matches(queue: List<Song>): Boolean =
+        rows.size == queue.size && rows.indices.all { rows[it].value == queue[it] }
+
+    private fun drop() {
+        val move = preview ?: return
+        preview = null
+        if (move.from == move.to || Player.remoteControlled || !matches(Player.state.value.queue)) return
+        rows = rows.toMutableList().apply { add(move.to, removeAt(move.from)) }
+        Player.moveInQueue(move.from, move.to)
+    }
+
+    // draggableHandle's onDragStopped also fires on cancellation and disposal.
+    // Only a real release should persist the move and notify Listen Together.
+    val gestures = DragGestureDetector { start, end, cancel, drag ->
+        coroutineScope {
+            detectDragGestures(
+                onDragStart = start,
+                onDragEnd = { end(); drop() },
+                onDragCancel = { cancel(); preview = null },
+                onDrag = { change, delta ->
+                    // Claim the event before the list's mouse scroll handler. On an immediate
+                    // dispatcher the library's scroll loop must run after it enqueues the delta.
+                    change.consume()
+                    launch { drag(change, delta) }
+                },
+            )
+        }
+    }
+}
+
 /** Current queue with click-to-play, reorder and remove (host / solo only). */
 @Composable
 fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
     val s = playerControls()
     val guest = isGuest()
-    val list = rememberLazyListState()
     var saveQueue by remember { mutableStateOf<List<Song>?>(null) }
     saveQueue?.let { snapshot ->
         SaveQueueDialog(snapshot, s.queueTitle.orEmpty(), { saveQueue = null })
-    }
-    var source by remember(s.queue, guest) { mutableStateOf<Int?>(null) }
-    var pointerY by remember { mutableStateOf(0f) }
-    val destination by remember(list) {
-        derivedStateOf {
-            list.layoutInfo.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2f - pointerY) }?.index
-        }
-    }
-    LaunchedEffect(s.current) { if (s.index > 0 && source == null) list.animateScrollToItem(s.index - 1) }
-    val edgeSize = with(LocalDensity.current) { 56.dp.toPx() }
-    LaunchedEffect(source) {
-        if (source == null) return@LaunchedEffect
-        while (true) {
-            val height = list.layoutInfo.viewportEndOffset
-            val edge = minOf(height / 3f, edgeSize)
-            val delta = pointerY - pointerY.coerceIn(edge, height - edge)
-            if (delta != 0f) list.scrollBy(delta.coerceIn(-edge, edge) / 5f)
-            delay(16)
-        }
     }
     Column(modifier.fillMaxSize()) {
         if (isUtaloomGlass) {
@@ -746,26 +778,41 @@ fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
             if (!guest && s.queue.size > 1) TextButton(Player::clearQueue) { Text(tr("Clear")) }
         }
         if (s.queue.isEmpty()) return@Column EmptyBox("Queue is empty", Icons.AutoMirrored.Filled.QueueMusic)
-        VScrollColumn(state = list) {
-            itemsIndexed(s.queue, key = { i, song -> "$i-${song.id}" }) { i, song ->
-                val pin = LocalPinnableContainer.current
-                if (source == i) androidx.compose.runtime.DisposableEffect(pin) {
-                    val handle = pin?.pin()
-                    onDispose { handle?.release() }
-                }
-                val accent = MaterialTheme.colorScheme.primary
+        QueueList(s, guest, compact)
+    }
+}
+
+@Composable
+private fun QueueList(s: PlayerState, guest: Boolean, compact: Boolean) {
+    val list = rememberLazyListState()
+    var order by remember(guest) { mutableStateOf(QueueOrder(s.queue)) }
+    LaunchedEffect(s.queue) {
+        if (!order.matches(s.queue)) order = QueueOrder(s.queue)
+    }
+    val reorder = key(order) {
+        rememberReorderableLazyListState(list, scrollThreshold = 56.dp) { from, to ->
+            order.move(from.index, to.index)
+        }
+    }
+    LaunchedEffect(s.current) {
+        if (s.index > 0 && !reorder.isAnyItemDragging) list.animateScrollToItem(s.index - 1)
+    }
+    val rows = order.rows
+    val preview = order.preview
+    fun indexAt(slot: Int) = preview?.originalIndex(slot) ?: slot
+    VScrollColumn(state = list) {
+        items(rows.size, key = { slot -> rows[indexAt(slot)].index }) { slot ->
+            val i = indexAt(slot)
+            val row = rows[i]
+            ReorderableItem(reorder, key = row.index) { dragging ->
+                val colors = MaterialTheme.colorScheme
+                val lift by animateFloatAsState(if (dragging) 1f else 0f, label = "Queue row lift")
+                val shape = RoundedCornerShape(10.dp)
                 SongRow(
-                    song,
+                    row.value,
                     inlineTrailing = true,
-                    modifier = Modifier.drawWithContent {
-                        drawContent()
-                        val from = source ?: return@drawWithContent
-                        if (i == from) drawRect(accent.copy(alpha = 0.14f))
-                        else if (i == destination) {
-                            val y = if (i < from) 1.dp.toPx() else size.height - 1.dp.toPx()
-                            drawLine(accent, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 2.dp.toPx())
-                        }
-                    },
+                    modifier = if (lift > 0f) Modifier.shadow(6.dp * lift, shape)
+                        .background(colors.surfaceContainerHigh.copy(alpha = lift), shape) else Modifier,
                     onClick = { if (!guest) Player.skipTo(i) },
                     playing = i == s.index,
                     extraMenu = if (guest || !compact) null else ({ close ->
@@ -775,32 +822,16 @@ fun QueuePanel(modifier: Modifier = Modifier, compact: Boolean = false) {
                     }),
                     trailing = if (guest) null else ({
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (s.queue.size > 1) Box(Modifier.size(44.dp).pointerHoverIcon(PointerIcon.Hand)
-                                .pointerInput(i, s.queue) {
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }
-                                            if (item != null) {
-                                                pointerY = item.offset + item.size / 2f
-                                                source = i
-                                            }
-                                        },
-                                        onDragCancel = { source = null },
-                                        onDragEnd = {
-                                            val to = destination
-                                            if (source == i && to != null && to != i && Player.state.value.queue == s.queue)
-                                                Player.moveInQueue(i, to)
-                                            source = null
-                                        },
-                                    ) { change, delta ->
-                                        change.consume()
-                                        pointerY += delta.y
-                                    }
-                                }, contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.DragHandle, tr("Drag to reorder"), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (rows.size > 1) Box(
+                                Modifier.size(44.dp).pointerHoverIcon(PointerIcon.Hand)
+                                    .draggableHandle(dragGestureDetector = order.gestures),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Default.DragHandle, tr("Drag to reorder"), Modifier.size(20.dp),
+                                    tint = if (dragging) colors.primary else colors.onSurfaceVariant)
                             }
                             IconButton({ Player.removeFromQueue(i) }, Modifier.size(44.dp)) {
-                                Icon(Icons.Default.DeleteOutline, tr("Remove from queue"), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(Icons.Default.DeleteOutline, tr("Remove from queue"), Modifier.size(20.dp), tint = colors.onSurfaceVariant)
                             }
                         }
                     }),

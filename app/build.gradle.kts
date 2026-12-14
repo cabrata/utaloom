@@ -20,6 +20,7 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(libs.material3)
     implementation(libs.material.icons)
+    implementation(libs.reorderable)
     implementation(libs.coroutines.swing)
     implementation(libs.serialization.json)
     implementation(libs.ktor.client.core)
