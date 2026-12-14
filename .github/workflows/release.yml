@@ -80,7 +80,7 @@ jobs:
       - name: Test
         timeout-minutes: 15
         shell: bash
-        run: bash ./gradlew :shared:jvmTest :app:test --no-daemon
+        run: bash ./gradlew :shared:jvmTest :innertube:test :app:test --no-daemon
       - name: Package
         shell: bash
         run: for t in ${{ matrix.task }}; do bash ./gradlew ":app:$t" --no-daemon; done

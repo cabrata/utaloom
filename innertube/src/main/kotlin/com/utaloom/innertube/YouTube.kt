@@ -141,28 +141,14 @@ object YouTube {
     suspend fun searchSuggestions(query: String): Result<SearchSuggestions> =
         runCatching {
             val response = innerTube.getSearchSuggestions(WEB_REMIX, query).body<GetSearchSuggestionsResponse>()
+            val items = response.items
             SearchSuggestions(
-                queries =
-                    response.contents
-                        ?.getOrNull(0)
-                        ?.searchSuggestionsSectionRenderer
-                        ?.contents
-                        ?.mapNotNull { content ->
-                            content.searchSuggestionRenderer
-                                ?.suggestion
-                                ?.runs
-                                ?.joinToString(separator = "") { it.text }
-                        }.orEmpty(),
-                recommendedItems =
-                    response.contents
-                        ?.getOrNull(1)
-                        ?.searchSuggestionsSectionRenderer
-                        ?.contents
-                        ?.mapNotNull {
-                            it.musicResponsiveListItemRenderer?.let { renderer ->
-                                SearchSuggestionPage.fromMusicResponsiveListItemRenderer(renderer)
-                            }
-                        }.orEmpty(),
+                queries = items.mapNotNull { item ->
+                    item.searchSuggestionRenderer?.suggestion?.runs?.joinToString("") { it.text }
+                },
+                recommendedItems = items.mapNotNull { item ->
+                    item.musicResponsiveListItemRenderer?.let { SearchSuggestionPage.fromMusicResponsiveListItemRenderer(it) }
+                },
             )
         }
 

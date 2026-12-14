@@ -50,7 +50,7 @@ jobs:
         shell: bash
         env:
           UTALOOM_WM_ARTIFACTS: ${{ github.workspace }}/app/build/acceptance/fullscreen
-        run: bash ./gradlew :shared:jvmTest :app:test :app:playerSmoke --no-daemon
+        run: bash ./gradlew :shared:jvmTest :innertube:test :app:test :app:playerSmoke --no-daemon
       - uses: actions/upload-artifact@v4
         if: always()
         with:

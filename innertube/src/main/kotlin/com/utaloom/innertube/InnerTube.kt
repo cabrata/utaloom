@@ -52,7 +52,13 @@ class InnerTube(
     private var transportGeneration = 0L
     @Volatile var offlineMode: Boolean = false
 
-    init { guardOfflineRequests() }
+    init {
+        // The JVM default can combine language and country into an unsupported
+        // YouTube language (e.g. en-ID). Keep the country in gl until settings load.
+        val system = innerTubeX.locale
+        innerTubeX.locale = YouTubeLocale(gl = system.gl, hl = system.hl.substringBefore('-'))
+        guardOfflineRequests()
+    }
 
     private fun guardOfflineRequests() {
         httpClient.plugin(HttpSend).intercept { request ->
