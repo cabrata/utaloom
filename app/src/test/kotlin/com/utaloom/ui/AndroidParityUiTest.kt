@@ -365,7 +365,11 @@ class AndroidParityUiTest {
                     ui.scrollTo(playlist.songs.single().title)
                     ui.requireText(playlist.songs.single().title)
                     ui.assertFits("Back")
-                    ui.click("Back")
+                    // Back removes its own toolbar. Avoid a synthetic hover/press animation
+                    // on a detached graphics layer in the offscreen Compose scene.
+                    assertTrue(ui.enabled("Back"))
+                    assertTrue(ui.control("Back").config[SemanticsActions.OnClick].action!!.invoke())
+                    ui.frame(24)
                     assertEquals(Screen.Library, Nav.current)
                     ui.requireText("Your library")
                     ui.click("Account and settings")

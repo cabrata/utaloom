@@ -277,7 +277,8 @@ class NativeTransitionsTest {
         val incoming = preparedEngine()!!
         assertNotSame(outgoing, incoming)
         assertFalse(nativeSnapshot(incoming)!!.single().playing)
-        Player.seekTo(9_000)
+        // Let the native clock advance into the final second after seek buffering.
+        Player.seekTo(8_000)
         await("outgoing WAV reached final second") { nativeSnapshot(outgoing)?.single()?.timeMs?.let { it >= 9_000 } == true }
         assertSame("Gapless must not advance early", outgoing, currentEngine())
         assertEquals(0, Player.state.value.index)
@@ -287,6 +288,9 @@ class NativeTransitionsTest {
         }
         assertTrue("Gapless swap requires outgoing EOF", ended.get())
         assertSame("Normal reload on the old engine is not a preloaded transition", incoming, currentEngine())
+        await("successor volume restored after VLC starts its output") {
+            nativeSnapshot(incoming)?.single()?.volume == VOLUME
+        }
         val status = nativeSnapshot(incoming)!!.single()
         assertTrue(status.playing)
         assertTrue("Successor must contain the second WAV", status.mrl.endsWith(secondFile.name))

@@ -58,9 +58,9 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       # Without libVLC, vlcj recursively scans the runner's directories during audio tests.
-      - name: Install VLC (Linux)
+      - name: Set up VLC and virtual audio output (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y vlc-bin vlc-plugin-base libvlc5
+        run: bash .github/scripts/setup-linux-audio.sh
       - name: Install VLC and WiX (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
