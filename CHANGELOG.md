@@ -1,5 +1,51 @@
 # Changelog
 
+## [v1.7.0] - 2026-12-14
+
+### Added
+- **desktop:** Port Android playback, library, audio and interface features (`4b6927c`)
+- **player:** Add full-bleed Canvas with background fade (`1afae19`)
+- **queue:** Add drag-and-drop track reordering (`442c021`)
+- **windows:** Add Now Playing integration and movable Dynamic Island (`b1dbcb5`)
+- **windows:** Publish media artwork and support seek controls (`206f32e`)
+- **audio:** Add Atmos add-ons and source-aware quality details (`8df5319`)
+- **playback:** Port Android audio preferences, accounts, recognition and alarms (`c2f2cd7`)
+- **radio:** Port personalized Android song ranking (`cb251fe`)
+- **lyrics:** Add lrc.red provider and persistent offline cache (`c8fd73b`)
+- **lyrics:** Add local sharing, timing controls and RTL playhead helpers (`f7e63fc`)
+- **downloads:** Add offline preferences, cancellation and safe storage management (`08ca0d6`)
+- **account:** Add opt-in YouTube imports and isolated like sync (`3310b51`)
+- **encore:** Add yearly listening stories from measured data and summary export (`b84bb34`)
+- **ui:** Add Utaloom Glass style and accessible black themes (`11d40b2`)
+- **data:** Persist Android-style preferences and dated listening records (`1c301be`)
+
+### Changed
+- **queue:** Animate reordering and auto-scroll during drag (`fcad7a4`)
+- **spotify:** Share sign-in across Canvas and desktop library (`4a7141f`)
+- **discord:** Improve Rich Presence sessions, buttons and default app ID (`d23e195`)
+- **ui:** Match Android player, home, library and settings navigation (`05b0f6a`)
+- **player:** Connect Android-style controls and improve desktop navigation (`ce2c460`)
+- **ui:** Improve Glass UI, playback and Windows fullscreen (`8cca2ae`)
+- **settings:** Organize preferences into searchable desktop categories (`e0168d2`)
+- **lyrics:** Port jitter-resistant dated lyric clock (`e9a3c8d`)
+- **offline:** Block YouTube transport requests in download-only mode (`3b20332`)
+- **tests:** Verify preload gain and gapless handoff against VLC events (`9198cca`)
+- **docs:** Record verified desktop ports and remaining Android feature gaps (`c39cc58`)
+
+### Fixed
+- **playback:** Preload track transitions and integrate personalized radio (`dbc95df`)
+- **audio:** Select native VLC output and preserve prepared volume (`aa77509`)
+- **bitchord:** Fix Dolby Atmos selection and VLC playback (`5c2dc4b`)
+- **windows:** Isolate player volume and restore fullscreen (`59377e0`)
+- **innertube:** Normalize default locale and parse both YouTube suggestion layouts (`1f6afcf`)
+- **scrobbling:** Preserve offline retries and enforce account consent (`510ef15`)
+- **ci:** Provide virtual Linux audio and stabilize native transition and navigation tests (`4925b91`)
+- **tests:** Verify Windows fullscreen without DPI-sensitive device coordinates (`8070041`)
+- **tests:** Isolate offline and queue preferences in player fixtures (`61c3161`)
+
+### Removed
+- **player:** Remove redundant header text (`ee4c0b7`)
+
 ## Unreleased
 
 ### Added
