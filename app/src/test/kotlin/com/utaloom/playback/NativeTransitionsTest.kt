@@ -242,8 +242,13 @@ class NativeTransitionsTest {
         await("second WAV preloaded") { preparedReady() }
         val incoming = preparedEngine()!!
         assertNotSame(outgoing, incoming)
-        await("preloaded successor paused and silent") {
-            nativeSnapshot(incoming)?.single()?.let { !it.playing && it.volume == 0 } == true
+        // PulseAudio creates the volume-bearing stream only on playback. Check
+        // the queued gain here and the actual gain on both live streams below.
+        assertFalse(nativeSnapshot(incoming)!!.single().playing)
+        val gain = incoming.javaClass.getDeclaredField("requestedVolume").apply { isAccessible = true }
+        assertEquals(0, gain.get(incoming))
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            await("DirectSound preload muted") { nativeSnapshot(incoming)?.single()?.volume == 0 }
         }
 
         Player.seekTo(8_200)
@@ -277,12 +282,18 @@ class NativeTransitionsTest {
         val incoming = preparedEngine()!!
         assertNotSame(outgoing, incoming)
         assertFalse(nativeSnapshot(incoming)!!.single().playing)
-        // Let the native clock advance into the final second after seek buffering.
+        // VLC may emit EOF without another time sample at 9s. Check the
+        // outgoing engine throughout the tail, up to the actual EOF callback.
         Player.seekTo(8_000)
-        await("outgoing WAV reached final second") { nativeSnapshot(outgoing)?.single()?.timeMs?.let { it >= 9_000 } == true }
-        assertSame("Gapless must not advance early", outgoing, currentEngine())
-        assertEquals(0, Player.state.value.index)
-        assertFalse(ended.get())
+        await("outgoing WAV reached EOF") {
+            val active = currentEngine()
+            val index = Player.state.value.index
+            if (ended.get()) true else {
+                assertSame("Gapless must not advance early", outgoing, active)
+                assertEquals(0, index)
+                false
+            }
+        }
         await("preloaded successor playing after EOF") {
             ended.get() && Player.state.value.index == 1 && Player.state.value.isPlaying
         }
